@@ -5,6 +5,8 @@
 
 #include "prevent_bss_reordering.h"
 #include "global.h"
+#include "port/network/CoopCustomization.h"
+#include "port/network/CoopNetwork.h"
 #include "sf64object.h"
 #include "assets/ast_katina.h"
 #include "assets/ast_venom_1.h"
@@ -141,6 +143,10 @@ void Sprite167_Draw(Sprite167* this) {
 }
 
 void FogShadow_Draw(FogShadow* this) {
+#ifdef STARSHIP_RTX_PREVIEW
+    gDPNoOpTag(gMasterDisp++, GFX_OBSERVER_SHADOW_BEGIN);
+#endif
+
     RCP_SetupDL_47(gFogRed, gFogGreen, gFogBlue, gFogAlpha, gFogNear, gFogFar);
     gDPSetPrimColor(gMasterDisp++, 0x00, 0x00, 255, 255, 255, 180);
 
@@ -183,6 +189,10 @@ void FogShadow_Draw(FogShadow* this) {
             break;
     }
     RCP_SetupDL_60(gFogRed, gFogGreen, gFogBlue, gFogAlpha, gFogNear, gFogFar);
+
+#ifdef STARSHIP_RTX_PREVIEW
+    gDPNoOpTag(gMasterDisp++, GFX_OBSERVER_SHADOW_END);
+#endif
 }
 
 void CoBuilding9_Draw(CoBuilding9* this) {
@@ -497,6 +507,9 @@ void Actor_DrawEngineAndContrails(Actor* this) {
         Matrix_RotateY(gGfxMatrix, -gPlayer[gPlayerNum].camYaw, MTXF_APPLY);
         Matrix_RotateX(gGfxMatrix, gPlayer[gPlayerNum].camPitch, MTXF_APPLY);
         Matrix_SetGfxMtx(&gMasterDisp);
+#ifdef STARSHIP_RTX_PREVIEW
+        gDPNoOpTag(gMasterDisp++, GFX_OBSERVER_ENGINE_SOURCE(this->index + 1000));
+#endif
         Display_DrawEngineGlow(gLevelType);
         Matrix_Pop(&gGfxMatrix);
     }
@@ -552,6 +565,9 @@ void Actor_DrawEngineGlow(Actor* actor, EngineGlowColor color) {
         Matrix_RotateY(gGfxMatrix, -actor->obj.rot.y * M_DTOR, MTXF_APPLY);
         Matrix_RotateY(gGfxMatrix, -gPlayer[gPlayerNum].camYaw, MTXF_APPLY);
         Matrix_SetGfxMtx(&gMasterDisp);
+#ifdef STARSHIP_RTX_PREVIEW
+        gDPNoOpTag(gMasterDisp++, GFX_OBSERVER_ENGINE_SOURCE(actor->index + 1000));
+#endif
         Display_DrawEngineGlow(color);
         Matrix_Pop(&gGfxMatrix);
     }
@@ -830,6 +846,7 @@ void Object_SetShadowDL(ObjectId objId, s32 index) {
 }
 
 void ItemCheckpoint_Draw(ItemCheckpoint* this) {
+    if (CoopNetwork_IsPlaying() && this->collected && !CoopNetwork_OwnsPlayer(this->playerNum)) return;
     s32 i;
 
     if (((gGameFrameCount & 0x18) != 0) && (this->state == 0)) {
@@ -910,7 +927,53 @@ void ItemBomb_Draw(ItemBomb* this) {
     }
 }
 
+// A code-native mesh; the original textured bomb asset is never modified.
+static Vtx sBombUpgradeCrystalVtx[] = {
+    VTX(0, 60, 0, 0, 0, 80, 192, 255, 255),
+    VTX(0, 0, 32, 0, 0, 80, 192, 255, 255),
+    VTX(32, 0, 0, 0, 0, 80, 192, 255, 255),
+    VTX(0, 60, 0, 0, 0, 32, 128, 255, 255),
+    VTX(-32, 0, 0, 0, 0, 32, 128, 255, 255),
+    VTX(0, 0, 32, 0, 0, 32, 128, 255, 255),
+    VTX(0, 60, 0, 0, 0, 20, 88, 220, 255),
+    VTX(0, 0, -32, 0, 0, 20, 88, 220, 255),
+    VTX(-32, 0, 0, 0, 0, 20, 88, 220, 255),
+    VTX(0, 60, 0, 0, 0, 48, 152, 255, 255),
+    VTX(32, 0, 0, 0, 0, 48, 152, 255, 255),
+    VTX(0, 0, -32, 0, 0, 48, 152, 255, 255),
+    VTX(0, -60, 0, 0, 0, 32, 112, 224, 255),
+    VTX(32, 0, 0, 0, 0, 32, 112, 224, 255),
+    VTX(0, 0, 32, 0, 0, 32, 112, 224, 255),
+    VTX(0, -60, 0, 0, 0, 12, 64, 176, 255),
+    VTX(0, 0, 32, 0, 0, 12, 64, 176, 255),
+    VTX(-32, 0, 0, 0, 0, 12, 64, 176, 255),
+    VTX(0, -60, 0, 0, 0, 8, 48, 152, 255),
+    VTX(-32, 0, 0, 0, 0, 8, 48, 152, 255),
+    VTX(0, 0, -32, 0, 0, 8, 48, 152, 255),
+    VTX(0, -60, 0, 0, 0, 24, 88, 208, 255),
+    VTX(0, 0, -32, 0, 0, 24, 88, 208, 255),
+    VTX(32, 0, 0, 0, 0, 24, 88, 208, 255),
+};
+static Gfx sBombUpgradeCrystalDL[] = {
+    gsSPTexture(0xFFFF, 0xFFFF, 0, G_TX_RENDERTILE, G_OFF),
+    gsSPClearGeometryMode(G_LIGHTING | G_TEXTURE_GEN | G_TEXTURE_GEN_LINEAR | G_SHADING_SMOOTH),
+    gsSPSetGeometryMode(G_ZBUFFER | G_SHADE | G_CULL_BACK),
+    gsDPSetCombineMode(G_CC_SHADE, G_CC_SHADE),
+    gsSPVertex(sBombUpgradeCrystalVtx, ARRAY_COUNT(sBombUpgradeCrystalVtx), 0),
+    gsSP2Triangles(0, 1, 2, 0, 3, 4, 5, 0),
+    gsSP2Triangles(6, 7, 8, 0, 9, 10, 11, 0),
+    gsSP2Triangles(12, 13, 14, 0, 15, 16, 17, 0),
+    gsSP2Triangles(18, 19, 20, 0, 21, 22, 23, 0),
+    gsSPEndDisplayList(),
+};
+static void ItemBombUpgrade_Draw(Item* item) {
+    RCP_SetupDL(&gMasterDisp, SETUPDL_29);
+    Graphics_SetScaleMtx(item->width * 0.1f);
+    gSPDisplayList(gMasterDisp++, sBombUpgradeCrystalDL);
+}
+
 void ItemLasers_Draw(ItemLasers* this) {
+    if (this->bombUpgrade) { ItemBombUpgrade_Draw(this); return; }
     Graphics_SetScaleMtx(this->width * 0.1f);
     RCP_SetupDL(&gMasterDisp, SETUPDL_29);
     gSPTexture(gMasterDisp++, 2000, 2000, 0, G_TX_RENDERTILE, G_ON);
@@ -1044,11 +1107,22 @@ void ObjSpecial_SetMatrix(Object* obj, f32 xRot, f32 yRot, f32 zRot, s32 drawTyp
     }
 }
 
+static u32 sSceneryVisualBirth[ARRAY_COUNT(gScenery)];
+void Scenery_RecordVisualBirth(s32 index) {
+    if(index >= 0 && index < ARRAY_COUNT(gScenery)) sSceneryVisualBirth[index]=0xffffffffu;
+}
+
 void Scenery_Draw(Scenery* this, s32 cullDirection) {
     CALL_CANCELLABLE_RETURN_EVENT(ObjectDrawPreSetupEvent, OBJECT_TYPE_SCENERY, this);
     this->obj.pos.y += gCameraShakeY;
     Object_SetMatrix(&this->obj, this->info.drawType);
     this->obj.pos.y -= gCameraShakeY;
+#ifdef STARSHIP_RTX_PREVIEW
+    if((gCurrentLevel==LEVEL_CORNERIA || gCurrentLevel==LEVEL_SECTOR_Y || gCurrentLevel==LEVEL_ZONESS || (gCurrentLevel==LEVEL_SECTOR_X && gLevelPhase==0)) && sSceneryVisualBirth[this-gScenery]==0xffffffffu)sSceneryVisualBirth[this-gScenery]=gGameFrameCount;
+    if((gCurrentLevel==LEVEL_CORNERIA || gCurrentLevel==LEVEL_SECTOR_Y || gCurrentLevel==LEVEL_ZONESS || (gCurrentLevel==LEVEL_SECTOR_X && gLevelPhase==0)) && gGameFrameCount-sSceneryVisualBirth[this-gScenery]<30)
+        gDPNoOpTag(gMasterDisp++,GFX_OBSERVER_LASER_SOURCE(12100+gGameFrameCount-sSceneryVisualBirth[this-gScenery]));
+#endif
+
 
     if (this->info.drawType == 0) {
         if ((this->obj.id == OBJ_SCENERY_CO_TOWER) || (this->obj.id == OBJ_SCENERY_CO_ROCKWALL) ||
@@ -1093,6 +1167,10 @@ void Scenery_Draw(Scenery* this, s32 cullDirection) {
             this->info.draw(&this->obj);
         }
     }
+#ifdef STARSHIP_RTX_PREVIEW
+    gDPNoOpTag(gMasterDisp++,GFX_OBSERVER_EMISSION_END);
+#endif
+
 }
 
 void Sprite_Draw(Sprite* this, s32 arg1) {
@@ -1102,6 +1180,9 @@ void Sprite_Draw(Sprite* this, s32 arg1) {
         Object_SetMatrix(&this->obj, 0);
         this->obj.pos.y -= gCameraShakeY;
 
+#ifdef STARSHIP_RTX_PREVIEW
+        gDPNoOpTag(gMasterDisp++, this->obj.id == OBJ_SPRITE_FOG_SHADOW ? GFX_OBSERVER_SHADOW_BEGIN : GFX_OBSERVER_SPRITE_BEGIN);
+#endif
         CALL_CANCELLABLE_EVENT(ObjectDrawPostSetupEvent, OBJECT_TYPE_SPRITE, this) {
             if (this->info.drawType == 0) {
                 gSPDisplayList(gMasterDisp++, this->info.dList);
@@ -1109,13 +1190,22 @@ void Sprite_Draw(Sprite* this, s32 arg1) {
                 this->info.draw(&this->obj);
             }
         }
+#ifdef STARSHIP_RTX_PREVIEW
+        gDPNoOpTag(gMasterDisp++, this->obj.id == OBJ_SPRITE_FOG_SHADOW ? GFX_OBSERVER_SHADOW_END : GFX_OBSERVER_SPRITE_END);
+#endif
     }
 }
 
+u32 Actor_GetVisualAge(s32 index);
 void Actor_DrawOnRails(Actor* this) {
     Vec3f sp34 = { 0.0f, 0.0f, 0.0f };
 
     CALL_CANCELLABLE_RETURN_EVENT(ObjectDrawPreSetupEvent, OBJECT_TYPE_ACTOR, this);
+#ifdef STARSHIP_RTX_PREVIEW
+    if((gCurrentLevel==LEVEL_SECTOR_Y || gCurrentLevel==LEVEL_ZONESS || (gCurrentLevel==LEVEL_SECTOR_X && gLevelPhase==0)) && Actor_GetVisualAge(this-gActors)<30)
+        gDPNoOpTag(gMasterDisp++,GFX_OBSERVER_LASER_SOURCE(12100+Actor_GetVisualAge(this-gActors)));
+#endif
+
 
     if (this->info.draw != NULL) {
         switch (this->obj.id) {
@@ -1153,19 +1243,23 @@ void Actor_DrawOnRails(Actor* this) {
                 Object_UpdateSfxSource(this->sfxSource);
                 if (((this->obj.id == OBJ_ACTOR_TEAM_BOSS) ||
                      ((this->obj.id == OBJ_ACTOR_SX_SLIPPY) && (this->animFrame > 0))) &&
-                    (gReflectY > 0)) {
+                    (gReflectY > 0) && this->aiType >= 0 && this->aiType < ARRAY_COUNT(gTeamArrowsViewPos)) {
                     Matrix_MultVec3f(gGfxMatrix, &sp34, &gTeamArrowsViewPos[this->aiType]);
                 }
             }
-            if ((this->lockOnTimers[TEAM_ID_FOX] != 0) && (gReflectY > 0)) {
+            if ((this->lockOnTimers[gPlayerNum] != 0) && (gReflectY > 0)) {
                 sp34.y += this->info.targetOffset;
-                Matrix_MultVec3f(gGfxMatrix, &sp34, &gLockOnTargetViewPos[TEAM_ID_FOX]);
-                if (gLockOnTargetViewPos[TEAM_ID_FOX].z > -200.0f) {
-                    this->lockOnTimers[TEAM_ID_FOX] = 0;
+                Matrix_MultVec3f(gGfxMatrix, &sp34, &gLockOnTargetViewPos[gPlayerNum]);
+                if (gLockOnTargetViewPos[gPlayerNum].z > -200.0f) {
+                    this->lockOnTimers[gPlayerNum] = 0;
                 }
             }
         }
     }
+#ifdef STARSHIP_RTX_PREVIEW
+    if(gCurrentLevel==LEVEL_SECTOR_Y || gCurrentLevel==LEVEL_ZONESS || (gCurrentLevel==LEVEL_SECTOR_X && gLevelPhase==0))gDPNoOpTag(gMasterDisp++,GFX_OBSERVER_EMISSION_END);
+#endif
+
 }
 
 void Actor_DrawAllRange(Actor* this) {
@@ -1177,6 +1271,11 @@ void Actor_DrawAllRange(Actor* this) {
     f32 var_fv1;
 
     CALL_CANCELLABLE_RETURN_EVENT(ObjectDrawPreSetupEvent, OBJECT_TYPE_ACTOR, this);
+#ifdef STARSHIP_RTX_PREVIEW
+    if((gCurrentLevel==LEVEL_SECTOR_Y || gCurrentLevel==LEVEL_ZONESS || (gCurrentLevel==LEVEL_SECTOR_X && gLevelPhase==0)) && Actor_GetVisualAge(this-gActors)<30)
+        gDPNoOpTag(gMasterDisp++,GFX_OBSERVER_LASER_SOURCE(12100+Actor_GetVisualAge(this-gActors)));
+#endif
+
 
     sDrewActor = false;
 
@@ -1249,7 +1348,8 @@ void Actor_DrawAllRange(Actor* this) {
                             this->info.draw(&this->obj);
                         }
                         sDrewActor = true;
-                        if ((gPlayer[0].state == PLAYERSTATE_ACTIVE) &&
+                        if ((gPlayer[0].state == PLAYERSTATE_ACTIVE) && this->aiType >= 0 &&
+                            this->aiType < ARRAY_COUNT(gTeamArrowsViewPos) &&
                             (((this->obj.id == OBJ_ACTOR_ALLRANGE) &&
                               ((this->aiType <= AI360_PEPPY) || (this->aiType == AI360_KATT) ||
                                (this->aiType == AI360_BILL))) ||
@@ -1264,13 +1364,16 @@ void Actor_DrawAllRange(Actor* this) {
 
     if (!sDrewActor) {
         this->lockOnTimers[gPlayerNum] = 0;
-        if ((this->obj.id == OBJ_ACTOR_DEBRIS) || (this->obj.id == OBJ_ACTOR_AND_BRAIN_WASTE)) {
+        // Co-op objects must survive a camera that cannot see them; their updates own expiry.
+        if ((Play_GetPlayerCount() == gCamCount) &&
+            ((this->obj.id == OBJ_ACTOR_DEBRIS) || (this->obj.id == OBJ_ACTOR_AND_BRAIN_WASTE))) {
             Object_Kill(&this->obj, this->sfxSource);
         }
     }
 
-    for (playerNum = 0; playerNum < gCamCount; playerNum++) {
-        if (this->lockOnTimers[playerNum] != 0) {
+    for (playerNum = 0; playerNum < Play_GetPlayerCount(); playerNum++) {
+        if ((this->lockOnTimers[playerNum] != 0) &&
+            ((Play_GetPlayerCount() < 2) || (playerNum == gPlayerNum))) {
             gLockOnTargetViewPos[playerNum] = sViewPos;
             gLockOnTargetViewPos[playerNum].y += this->info.targetOffset;
             if ((playerNum == gPlayerNum) && (gLockOnTargetViewPos[playerNum].z > -300.0f)) {
@@ -1281,6 +1384,10 @@ void Actor_DrawAllRange(Actor* this) {
 
     Object_SetSfxSourceToView(this->sfxSource, &sViewPos);
     this->iwork[24] = sDrewActor;
+#ifdef STARSHIP_RTX_PREVIEW
+    if(gCurrentLevel==LEVEL_SECTOR_Y || gCurrentLevel==LEVEL_ZONESS || (gCurrentLevel==LEVEL_SECTOR_X && gLevelPhase==0))gDPNoOpTag(gMasterDisp++,GFX_OBSERVER_EMISSION_END);
+#endif
+
 }
 
 void Boss_Draw(Boss* this, s32 arg1) {
@@ -1381,9 +1488,31 @@ void Effect_DrawOnRails(Effect* this, s32 arg1) {
         Object_SetMatrix(&this->obj, 0);
     }
 
+
+#ifdef STARSHIP_RTX_PREVIEW
+    if (this->obj.id == OBJ_EFFECT_383 || this->obj.id == OBJ_EFFECT_384 || this->obj.id == OBJ_EFFECT_385 || this->obj.id == OBJ_EFFECT_386 ||
+        ((this->obj.id >= OBJ_EFFECT_FIRE_SMOKE_1 && this->obj.id <= OBJ_EFFECT_FIRE_SMOKE_3) && this->unk_4C < 4)) {
+        const unsigned rtxSize = (unsigned)fminf(255.0f, fmaxf(8.0f, this->scale2 * 16.0f));
+        Matrix_SetGfxMtx(&gMasterDisp);
+        gDPNoOpTag(gMasterDisp++, GFX_OBSERVER_BURST_SOURCE(this->index, rtxSize));
+    }
+#endif
     CALL_CANCELLABLE_EVENT(ObjectDrawPostSetupEvent, OBJECT_TYPE_EFFECT, this) {
         if (this->info.draw != NULL) {
+            #ifdef STARSHIP_RTX_PREVIEW
+            const bool rtxBeam = (gCurrentLevel == LEVEL_KATINA && (this->obj.id == OBJ_EFFECT_355 || this->obj.id == OBJ_EFFECT_356)) || this->obj.id == OBJ_EFFECT_ENEMY_LASER_1 || this->obj.id == OBJ_EFFECT_369 || this->obj.id == OBJ_EFFECT_354 || this->obj.id == OBJ_EFFECT_376 || this->obj.id == OBJ_EFFECT_377 || this->obj.id == OBJ_EFFECT_378 || this->obj.id == OBJ_EFFECT_380 || this->obj.id == OBJ_EFFECT_383 || this->obj.id == OBJ_EFFECT_384 || this->obj.id == OBJ_EFFECT_385 || this->obj.id == OBJ_EFFECT_386;
+            if (rtxBeam) gDPNoOpTag(gMasterDisp++, GFX_OBSERVER_LASER_SOURCE(this->index + 1000));
+#endif
+#ifdef STARSHIP_RTX_PREVIEW
+            gDPNoOpTag(gMasterDisp++, GFX_OBSERVER_EFFECT_SOURCE(this->index));
+#endif
             this->info.draw(&this->obj);
+#ifdef STARSHIP_RTX_PREVIEW
+            gDPNoOpTag(gMasterDisp++, GFX_OBSERVER_EFFECT_END);
+#endif
+#ifdef STARSHIP_RTX_PREVIEW
+            if (rtxBeam) gDPNoOpTag(gMasterDisp++, GFX_OBSERVER_EMISSION_END);
+#endif
         }
     }
 }
@@ -1419,8 +1548,30 @@ void Effect_DrawAllRange(Effect* this) {
                     Matrix_RotateX(gGfxMatrix, this->obj.rot.x * M_DTOR, MTXF_APPLY);
                     Matrix_RotateZ(gGfxMatrix, this->obj.rot.z * M_DTOR, MTXF_APPLY);
                     Matrix_SetGfxMtx(&gMasterDisp);
+
+#ifdef STARSHIP_RTX_PREVIEW
+    if (this->obj.id == OBJ_EFFECT_383 || this->obj.id == OBJ_EFFECT_384 || this->obj.id == OBJ_EFFECT_385 || this->obj.id == OBJ_EFFECT_386 ||
+        ((this->obj.id >= OBJ_EFFECT_FIRE_SMOKE_1 && this->obj.id <= OBJ_EFFECT_FIRE_SMOKE_3) && this->unk_4C < 4)) {
+        const unsigned rtxSize = (unsigned)fminf(255.0f, fmaxf(8.0f, this->scale2 * 16.0f));
+        Matrix_SetGfxMtx(&gMasterDisp);
+        gDPNoOpTag(gMasterDisp++, GFX_OBSERVER_BURST_SOURCE(this->index, rtxSize));
+    }
+#endif
                     CALL_CANCELLABLE_EVENT(ObjectDrawPostSetupEvent, OBJECT_TYPE_EFFECT, this) {
-                        this->info.draw(&this->obj);
+                        #ifdef STARSHIP_RTX_PREVIEW
+            const bool rtxBeam = (gCurrentLevel == LEVEL_KATINA && (this->obj.id == OBJ_EFFECT_355 || this->obj.id == OBJ_EFFECT_356)) || this->obj.id == OBJ_EFFECT_ENEMY_LASER_1 || this->obj.id == OBJ_EFFECT_369 || this->obj.id == OBJ_EFFECT_354 || this->obj.id == OBJ_EFFECT_376 || this->obj.id == OBJ_EFFECT_377 || this->obj.id == OBJ_EFFECT_378 || this->obj.id == OBJ_EFFECT_380 || this->obj.id == OBJ_EFFECT_383 || this->obj.id == OBJ_EFFECT_384 || this->obj.id == OBJ_EFFECT_385 || this->obj.id == OBJ_EFFECT_386;
+            if (rtxBeam) gDPNoOpTag(gMasterDisp++, GFX_OBSERVER_LASER_SOURCE(this->index + 1000));
+#endif
+#ifdef STARSHIP_RTX_PREVIEW
+            gDPNoOpTag(gMasterDisp++, GFX_OBSERVER_EFFECT_SOURCE(this->index));
+#endif
+            this->info.draw(&this->obj);
+#ifdef STARSHIP_RTX_PREVIEW
+            gDPNoOpTag(gMasterDisp++, GFX_OBSERVER_EFFECT_END);
+#endif
+#ifdef STARSHIP_RTX_PREVIEW
+            if (rtxBeam) gDPNoOpTag(gMasterDisp++, GFX_OBSERVER_EMISSION_END);
+#endif
                     }
                 }
                 drawn = true;
@@ -1430,7 +1581,8 @@ void Effect_DrawAllRange(Effect* this) {
 
     Object_SetSfxSourceToView(this->sfxSource, &dest);
 
-    if (!drawn && (this->obj.id != OBJ_EFFECT_CLOUDS) && (this->obj.id != OBJ_EFFECT_TIMED_SFX) && (!gVersusMode)) {
+    if (!drawn && (Play_GetPlayerCount() == gCamCount) && (this->obj.id != OBJ_EFFECT_CLOUDS) &&
+        (this->obj.id != OBJ_EFFECT_TIMED_SFX) && (!gVersusMode)) {
         Object_Kill(&this->obj, this->sfxSource);
     }
 }
@@ -1471,7 +1623,7 @@ void Item_Draw(Item* this, s32 arg1) {
 
     Object_SetSfxSourceToView(this->sfxSource, &dest);
 
-    if (!drawn && (gLevelMode == LEVELMODE_ALL_RANGE) && (gCamCount == 1) && (this->obj.id < OBJ_ITEM_GOLD_RING) &&
+    if (!drawn && (gLevelMode == LEVELMODE_ALL_RANGE) && (Play_GetPlayerCount() == 1) && (this->obj.id < OBJ_ITEM_GOLD_RING) &&
         (gCurrentLevel != LEVEL_VENOM_ANDROSS)) {
         Object_Kill(&this->obj, this->sfxSource);
     }
@@ -1512,6 +1664,10 @@ void ActorAllRange_DrawShadow(ActorAllRange* this) {
 }
 
 void Object_DrawShadow(s32 index, Object* obj) {
+#ifdef STARSHIP_RTX_PREVIEW
+    gDPNoOpTag(gMasterDisp++, GFX_OBSERVER_SHADOW_BEGIN);
+#endif
+
     RCP_SetupDL(&gMasterDisp, SETUPDL_66);
     gDPSetPrimColor(gMasterDisp++, 0x00, 0x00, 0, 0, 0, 180);
 
@@ -1552,6 +1708,10 @@ void Object_DrawShadow(s32 index, Object* obj) {
         Matrix_SetGfxMtx(&gMasterDisp);
         Object_SetShadowDL(obj->id, index);
     }
+
+#ifdef STARSHIP_RTX_PREVIEW
+    gDPNoOpTag(gMasterDisp++, GFX_OBSERVER_SHADOW_END);
+#endif
 }
 
 void Object_ClampSfxSource(f32* sfxSrc) {
@@ -1582,8 +1742,9 @@ void Object_SetSfxSourceToPos(f32* sfxSrc, Vec3f* pos) {
     if (gCamCount != 1) {
         sfxSrc[0] = sfxSrc[1] = sfxSrc[2] = 0.0f;
     } else {
-        Matrix_RotateY(gCalcMatrix, gPlayer[0].camYaw, MTXF_NEW);
-        Matrix_RotateX(gCalcMatrix, gPlayer[0].camPitch, MTXF_APPLY);
+        int view = CoopNetwork_IsPlaying() ? CoopNetwork_LocalView() : gPlayerNum;
+        Matrix_RotateY(gCalcMatrix, gPlayer[view].camYaw, MTXF_NEW);
+        Matrix_RotateX(gCalcMatrix, gPlayer[view].camPitch, MTXF_APPLY);
         src.x = pos->x - gPlayCamEye.x;
         src.y = pos->y - gPlayCamEye.y;
         src.z = pos->z + gPathProgress - gPlayCamEye.z;
@@ -1668,6 +1829,13 @@ void Scenery360_Draw(Scenery360* this) {
     //     goto render;
     // }
 
+#ifdef STARSHIP_RTX_PREVIEW
+    if (CVarGetInteger("gRtxPreview", 0)) {
+        float distanceScale = CVarGetFloat("gRtxSceneryDistance", 1.5f);
+        distanceScale = CLAMP(distanceScale, 1.0f, 2.0f);
+        frontZdist *= distanceScale;
+    }
+#endif
     // check:
     if ((dest.z < behindZdist) && (frontZdist < dest.z)) {
         if (fabsf(dest.y) < (fabsf(dest.z * xyObjDistBoundMod) + xyOffsetBounds)) {
@@ -1696,6 +1864,79 @@ void Scenery360_Draw(Scenery360* this) {
     }
 }
 
+// Presentation only: select at most eight projectiles once per camera draw.
+typedef struct LaserLight { Vec3f pos; float range, strength; uint8_t red, green, blue; } LaserLight;
+static LaserLight sLaserLights[16];
+static LaserLight sImpactLights[8];
+static int sImpactLife[8], sImpactCursor;
+static int sLaserLightCount;
+void Display_ResetLaserLights(void) {
+    memset(sImpactLife, 0, sizeof(sImpactLife));
+    sImpactCursor = sLaserLightCount = 0;
+}
+void Display_AdvanceLaserLights(void) {
+    for (int i = 0; i < ARRAY_COUNT(sImpactLife); i++) if (sImpactLife[i] > 0) sImpactLife[i]--;
+}
+#ifdef STARSHIP_RTX_PREVIEW
+void RtxPreview_LaserHit(float x,float y,float z,int tier);
+#endif
+void Display_LaserImpactLight(PlayerShot* shot) {
+#ifdef STARSHIP_RTX_PREVIEW
+    if(shot->sourceId>=0 && shot->sourceId<4 && (shot->obj.id==PLAYERSHOT_SINGLE_LASER || shot->obj.id==PLAYERSHOT_TWIN_LASER || (shot->obj.id==PLAYERSHOT_LOCK_ON && gCurrentLevel!=LEVEL_AQUAS)))
+        RtxPreview_LaserHit(shot->obj.pos.x,shot->obj.pos.y,shot->obj.pos.z,shot->laserTier);
+#endif
+    if (gVersusMode || Play_GetPlayerCount() < 2 || shot->sourceId < 0 || shot->sourceId >= 4 ||
+        (shot->obj.id != PLAYERSHOT_SINGLE_LASER && shot->obj.id != PLAYERSHOT_TWIN_LASER &&
+         !(shot->obj.id == PLAYERSHOT_LOCK_ON && gCurrentLevel != LEVEL_AQUAS))) return;
+    // Predicted and authoritative impacts at the same location share one flash.
+    for (int i = 0; i < ARRAY_COUNT(sImpactLights); i++) {
+        Vec3f delta = {sImpactLights[i].pos.x-shot->obj.pos.x, sImpactLights[i].pos.y-shot->obj.pos.y,
+                       sImpactLights[i].pos.z-shot->obj.pos.z};
+        if (sImpactLife[i] > 0 && SQ(delta.x)+SQ(delta.y)+SQ(delta.z) < SQ(10.0f)) return;
+    }
+    int slot = sImpactCursor;
+    sImpactCursor = (sImpactCursor + 1) % ARRAY_COUNT(sImpactLights);
+    sImpactLights[slot].pos = shot->obj.pos;
+    sImpactLights[slot].range = 850.0f;
+    sImpactLights[slot].strength = 0.9f;
+    CoopLaser_Color(shot->laserTier, &sImpactLights[slot].red, &sImpactLights[slot].green, &sImpactLights[slot].blue);
+    sImpactLife[slot] = 10;
+}
+void Display_PrepareLaserLights(void) {
+    float distances[8];
+    sLaserLightCount = 0;
+    if (gVersusMode || Play_GetPlayerCount() < 2) return;
+    for (int i = 0; i < ARRAY_COUNT(gPlayerShots); i++) {
+        PlayerShot* shot = &gPlayerShots[i];
+        bool charged = shot->obj.id == PLAYERSHOT_LOCK_ON && gCurrentLevel != LEVEL_AQUAS;
+        if (shot->obj.status != SHOT_ACTIVE || shot->sourceId < 0 || shot->sourceId >= 4 ||
+            (shot->obj.id != PLAYERSHOT_SINGLE_LASER && shot->obj.id != PLAYERSHOT_TWIN_LASER && !charged)) continue;
+        Vec3f delta = {shot->obj.pos.x - gPlayer[gPlayerNum].cam.eye.x,
+                       shot->obj.pos.y - gPlayer[gPlayerNum].cam.eye.y,
+                       shot->obj.pos.z + gPathProgress - gPlayer[gPlayerNum].cam.eye.z};
+        float distance = SQ(delta.x) + SQ(delta.y) + SQ(delta.z);
+        if (distance > SQ(6000.0f)) continue;
+        int slot = sLaserLightCount;
+        if (slot == 8) {
+            slot = 0;
+            for (int j = 1; j < sLaserLightCount; j++) if (distances[j] > distances[slot]) slot = j;
+            if (distance >= distances[slot]) continue;
+        } else sLaserLightCount++;
+        distances[slot] = distance;
+        sLaserLights[slot].pos = shot->obj.pos;
+        sLaserLights[slot].range = charged ? 900.0f : 600.0f;
+        sLaserLights[slot].strength = charged ? 0.9425f : 0.58f;
+        CoopLaser_Color(shot->laserTier, &sLaserLights[slot].red, &sLaserLights[slot].green, &sLaserLights[slot].blue);
+    }
+    for (int i = 0; i < ARRAY_COUNT(sImpactLights); i++) if (sImpactLife[i] > 0) {
+        LaserLight flash = sImpactLights[i];
+        float fade = sImpactLife[i] / 10.0f;
+        flash.strength *= fade * fade;
+        sLaserLights[sLaserLightCount++] = flash;
+    }
+
+}
+
 void Display_SetSecondLight(Vec3f* pos) {
     Vec3f sp9C;
     f32 sp98;
@@ -1709,15 +1950,35 @@ void Display_SetSecondLight(Vec3f* pos) {
     f32 temp3;
     f32 pad;
 
-    if (gLight3Brightness > 0.01f) {
-        sp9C.x = pos->x - gLight3x;
-        sp9C.y = pos->y - gLight3y;
-        sp9C.z = pos->z - gLight3z;
+    Vec3f lightPos = {gLight3x, gLight3y, gLight3z};
+    float brightness = gLight3Brightness;
+    int red = gLight3R, green = gLight3G, blue = gLight3B;
+    float nativeRange = gPlayer[0].state == PLAYERSTATE_LEVEL_INTRO ? 700.0f : 200.0f;
+    float dx = pos->x - lightPos.x, dy = pos->y - lightPos.y, dz = pos->z - lightPos.z;
+    float distance = sqrtf(SQ(dx) + SQ(dy) + SQ(dz));
+    float best = brightness > 0.01f ? brightness * (gGroundClipMode == 2 ? 1.0f : MIN(1.0f, nativeRange / MAX(distance, 1.0f))) : 0.0f;
+    bool laser = false;
+    for (int i = 0; i < sLaserLightCount; i++) {
+        LaserLight* candidate = &sLaserLights[i];
+        dx = pos->x - candidate->pos.x; dy = pos->y - candidate->pos.y; dz = pos->z - candidate->pos.z;
+        distance = sqrtf(SQ(dx) + SQ(dy) + SQ(dz));
+        float fade = MAX(0.0f, 1.0f - distance / candidate->range);
+        float strength = candidate->strength * fade * fade;
+        // The native bomb/headlight wins ties; nearby explosions stay prominent.
+        if (strength <= best) continue;
+        best = strength; lightPos = candidate->pos;
+        red = candidate->red; green = candidate->green; blue = candidate->blue;
+        brightness = strength; laser = true;
+    }
+    if (best > 0.01f) {
+        sp9C.x = pos->x - lightPos.x;
+        sp9C.y = pos->y - lightPos.y;
+        sp9C.z = pos->z - lightPos.z;
         lightDist = VEC3F_MAG(&sp9C);
         if (gPlayer[0].state == PLAYERSTATE_LEVEL_INTRO) {
-            lightFade = 700.0f / lightDist;
+            lightFade = 700.0f / MAX(lightDist, 1.0f);
         } else {
-            lightFade = 200.0f / lightDist;
+            lightFade = 200.0f / MAX(lightDist, 1.0f);
         }
 
         if (lightFade > 1.0f) {
@@ -1727,6 +1988,8 @@ void Display_SetSecondLight(Vec3f* pos) {
         if (gGroundClipMode == 2) {
             lightFade = 1.0f;
         }
+
+        if (laser) lightFade = 1.0f;
 
         sp94 = Math_Atan2F(sp9C.x, sp9C.z);
         sp98 = -Math_Atan2F(sp9C.y, sqrtf(SQ(sp9C.x) + SQ(sp9C.z)));
@@ -1744,12 +2007,15 @@ void Display_SetSecondLight(Vec3f* pos) {
 
         Matrix_Pop(&gCalcMatrix);
 
-        temp1 = gLight3R * gLight3Brightness * lightFade;
-        temp2 = gLight3G * gLight3Brightness * lightFade;
-        temp3 = gLight3B * gLight3Brightness * lightFade;
+        temp1 = red * brightness * lightFade;
+        temp2 = green * brightness * lightFade;
+        temp3 = blue * brightness * lightFade;
 
         Lights_SetTwoLights(&gMasterDisp, gLight1x, gLight1y, gLight1z, sp84.x, sp84.y, sp84.z, gLight1R, gLight1G,
                             gLight1B, temp1, temp2, temp3, gAmbientR, gAmbientG, gAmbientB);
+    } else if (!gVersusMode && (Play_GetPlayerCount() >= 2 && !gVersusMode)) {
+        Lights_SetOneLight(&gMasterDisp, gLight1x, gLight1y, gLight1z, gLight1R, gLight1G, gLight1B,
+                           gAmbientR, gAmbientG, gAmbientB);
     }
 }
 
@@ -1845,6 +2111,7 @@ void Object_DrawAll(s32 cullDirection) {
 
             Object_SetCullDirection(cullDirection);
             Matrix_Push(&gGfxMatrix);
+            if (!gVersusMode && (Play_GetPlayerCount() >= 2 && !gVersusMode)) Display_SetSecondLight(&boss->obj.pos);
             Boss_Draw(boss, cullDirection);
             Matrix_Pop(&gGfxMatrix);
             if (boss->drawShadow && (D_edisplay_801615D0.y > 0.0f)) {
@@ -1905,12 +2172,20 @@ void Object_DrawAll(s32 cullDirection) {
                     Matrix_Push(&gGfxMatrix);
 
                     if ((gPlayer[0].state == PLAYERSTATE_LEVEL_INTRO) ||
-                        (gPlayer[0].state == PLAYERSTATE_LEVEL_COMPLETE) || (gCurrentLevel == LEVEL_AQUAS)) {
+                        (gPlayer[0].state == PLAYERSTATE_LEVEL_COMPLETE) || (gCurrentLevel == LEVEL_AQUAS) ||
+                        (!gVersusMode && (Play_GetPlayerCount() >= 2 && !gVersusMode))) {
                         Display_SetSecondLight(&actor->obj.pos);
                     }
 
                     Object_SetCullDirection(cullDirection);
+                    #ifdef STARSHIP_RTX_PREVIEW
+                    if (actor->obj.id == OBJ_ACTOR_ALLRANGE || actor->obj.id == OBJ_ACTOR_TEAM_ARWING || actor->obj.id == OBJ_ACTOR_TEAM_BOSS)
+                        gDPNoOpTag(gMasterDisp++, GFX_OBSERVER_METAL_BEGIN);
+#endif
                     Actor_DrawOnRails(actor);
+#ifdef STARSHIP_RTX_PREVIEW
+                    gDPNoOpTag(gMasterDisp++, GFX_OBSERVER_METAL_END);
+#endif
                     Matrix_Pop(&gGfxMatrix);
 
                     if (actor->drawShadow) {
@@ -1922,7 +2197,14 @@ void Object_DrawAll(s32 cullDirection) {
 
                 case LEVELMODE_ALL_RANGE:
                     Matrix_Push(&gGfxMatrix);
+                    #ifdef STARSHIP_RTX_PREVIEW
+                    if (actor->obj.id == OBJ_ACTOR_ALLRANGE || actor->obj.id == OBJ_ACTOR_TEAM_ARWING || actor->obj.id == OBJ_ACTOR_TEAM_BOSS)
+                        gDPNoOpTag(gMasterDisp++, GFX_OBSERVER_METAL_BEGIN);
+#endif
                     Actor_DrawAllRange(actor);
+#ifdef STARSHIP_RTX_PREVIEW
+                    gDPNoOpTag(gMasterDisp++, GFX_OBSERVER_METAL_END);
+#endif
                     Matrix_Pop(&gGfxMatrix);
                     if (actor->drawShadow && sDrewActor &&
                         ((sViewPos.z > -4000.0f) || (gCurrentLevel != LEVEL_KATINA))) {
@@ -1977,11 +2259,23 @@ void Effect_DrawAll(s32 arg0) {
 
             if (gLevelMode == LEVELMODE_ALL_RANGE) {
                 Matrix_Push(&gGfxMatrix);
+                #ifdef STARSHIP_RTX_PREVIEW
+                gDPNoOpTag(gMasterDisp++, GFX_OBSERVER_SPRITE_BEGIN);
+#endif
                 Effect_DrawAllRange(effect);
+#ifdef STARSHIP_RTX_PREVIEW
+                gDPNoOpTag(gMasterDisp++, GFX_OBSERVER_SPRITE_END);
+#endif
                 Matrix_Pop(&gGfxMatrix);
             } else {
                 Matrix_Push(&gGfxMatrix);
+                #ifdef STARSHIP_RTX_PREVIEW
+                gDPNoOpTag(gMasterDisp++, GFX_OBSERVER_SPRITE_BEGIN);
+#endif
                 Effect_DrawOnRails(effect, arg0);
+#ifdef STARSHIP_RTX_PREVIEW
+                gDPNoOpTag(gMasterDisp++, GFX_OBSERVER_SPRITE_END);
+#endif
                 Matrix_Pop(&gGfxMatrix);
                 Object_UpdateSfxSource(effect->sfxSource);
                 if (effect->obj.id == OBJ_EFFECT_374) {
@@ -2015,6 +2309,7 @@ void Effect_DrawAll(s32 arg0) {
 }
 
 void Object_Draw(s32 arg0) {
+    CoopGame_BeginObjectDraw();
     gReflectY = 1;
     Object_DrawAll(1);
 
@@ -2024,14 +2319,23 @@ void Object_Draw(s32 arg0) {
                            gAmbientG, gAmbientB);
         Matrix_Push(&gGfxMatrix);
         Matrix_Scale(gGfxMatrix, 1.0f, -1.0f, 1.0f, MTXF_APPLY);
+#ifdef STARSHIP_RTX_PREVIEW
+        gDPNoOpTag(gMasterDisp++, GFX_OBSERVER_REFLECTION_BEGIN);
+#endif
         Object_DrawAll(-1);
+
+#ifdef STARSHIP_RTX_PREVIEW
+        gDPNoOpTag(gMasterDisp++, GFX_OBSERVER_REFLECTION_END);
+#endif
         Matrix_Pop(&gGfxMatrix);
         Lights_SetOneLight(&gMasterDisp, gLight1x, gLight1y, gLight1z, gLight1R, gLight1G, gLight1B, gAmbientR,
                            gAmbientG, gAmbientB);
     }
+    CoopGame_EndObjectDraw();
 }
 
 void Effect_Draw(u8 arg0) {
+    CoopGame_BeginObjectDraw();
     if (arg0 == 0) {
         gReflectY = 1;
         Effect_DrawAll(1);
@@ -2039,10 +2343,18 @@ void Effect_Draw(u8 arg0) {
         gReflectY = -1;
         Matrix_Push(&gGfxMatrix);
         Matrix_Scale(gGfxMatrix, 1.0f, -1.0f, 1.0f, MTXF_APPLY);
+#ifdef STARSHIP_RTX_PREVIEW
+        gDPNoOpTag(gMasterDisp++, GFX_OBSERVER_REFLECTION_BEGIN);
+#endif
         Effect_DrawAll(-1);
+
+#ifdef STARSHIP_RTX_PREVIEW
+        gDPNoOpTag(gMasterDisp++, GFX_OBSERVER_REFLECTION_END);
+#endif
         Matrix_Pop(&gGfxMatrix);
     }
     gReflectY = 1;
+    CoopGame_EndObjectDraw();
 }
 
 Vtx D_edisplay_800CFD40[] = {
@@ -2097,7 +2409,14 @@ void TexturedLine_Draw(void) {
                     Matrix_Translate(gGfxMatrix, 0.0f, 0.0f, -200.0f, MTXF_APPLY);
                     Matrix_RotateZ(gGfxMatrix, gGameFrameCount * 25.0f * M_DTOR, MTXF_APPLY);
                     Matrix_SetGfxMtx(&gMasterDisp);
+#ifdef STARSHIP_RTX_PREVIEW
+                    gDPNoOpTag(gMasterDisp++, GFX_OBSERVER_ENGINE_SOURCE(18000+i));
+                    gDPNoOpTag(gMasterDisp++, GFX_OBSERVER_ENGINE_BEGIN);
+#endif
                     gSPDisplayList(gMasterDisp++, D_ANDROSS_C017440);
+#ifdef STARSHIP_RTX_PREVIEW
+                    gDPNoOpTag(gMasterDisp++, GFX_OBSERVER_EMISSION_END);
+#endif
                 }
             } else {
                 Matrix_SetGfxMtx(&gMasterDisp);

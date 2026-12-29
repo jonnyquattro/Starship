@@ -5,6 +5,7 @@
  */
 
 #include "global.h"
+#include "port/network/CoopNetwork.h"
 #include "assets/ast_meteo.h"
 #include "fox_record.h"
 
@@ -370,6 +371,7 @@ void Meteo_80187E38(f32 x, f32 y, f32 z, f32 arg3) {
         if (gEffects[i].obj.status == OBJ_FREE) {
             Meteo_80187D98(&gEffects[i], x, y, z, arg3, 0);
             AUDIO_PLAY_SFX(NA_SE_EN_S_BEAM_SHOT, gEffects[i].sfxSource, 4);
+            CoopGame_MeteoAudioStarted(4, 0);
             break;
         }
     }
@@ -620,6 +622,7 @@ void Meteo_MeCrusher_Init(MeCrusher* this) {
     s32 i;
 
     AUDIO_PLAY_BGM(gBossBgms[gCurrentLevel]);
+    CoopGame_MeteoAudioStarted(0, this->index);
 
     gBossActive = true;
 
@@ -1342,6 +1345,7 @@ void Meteo_MeCrusher_Update(MeCrusher* this) {
 
             if (this->timer_050 == 1) {
                 AUDIO_PLAY_SFX(NA_SE_EN_S_BEAM_CHARGE, this->sfxSource, 4);
+                CoopGame_MeteoAudioStarted(2, this->index);
             }
 
             if (this->timer_050 == 0) {
@@ -1393,6 +1397,7 @@ void Meteo_MeCrusher_Update(MeCrusher* this) {
                 if (this->timer_050 == 0) {
                     this->state = 7;
                     AUDIO_PLAY_SFX(NA_SE_EN_S_BEAM_END, this->sfxSource, 4);
+                    CoopGame_MeteoAudioStarted(3, this->index);
                 }
                 Meteo_80189624();
             }
@@ -1408,6 +1413,7 @@ void Meteo_MeCrusher_Update(MeCrusher* this) {
                 if (this->fwork[11] <= 0.0f) {
                     this->fwork[11] = 0.0f;
                     Audio_KillSfxBySource(this->sfxSource);
+                    CoopGame_MeteoAudioStarted(5, this->index);
                     if (this->swork[6] == 0) {
                         this->state = 8;
 
@@ -1441,6 +1447,7 @@ void Meteo_MeCrusher_Update(MeCrusher* this) {
 
             if (gCsFrameCount == 400) {
                 AUDIO_PLAY_BGM(NA_BGM_REAL_BOSS);
+                CoopGame_MeteoAudioStarted(1, this->index);
                 if (gTeamShields[TEAM_ID_FALCO] > 0) {
                     Radio_PlayMessage(gMsg_ID_3345, RCID_BOSS_METEO);
                 } else {
@@ -1612,7 +1619,11 @@ void Meteo_MeCrusher_Update(MeCrusher* this) {
     }
 }
 
-void Meteo_MeCrusherEngineGlow_Draw(s32 scale) {
+void Meteo_MeCrusherEngineGlow_Draw(s32 scale, s32 source) {
+#ifdef STARSHIP_RTX_PREVIEW
+    gDPNoOpTag(gMasterDisp++, GFX_OBSERVER_ENGINE_SOURCE(9000 + source));
+    gDPNoOpTag(gMasterDisp++, GFX_OBSERVER_ENGINE_BEGIN);
+#endif
     f32 xScale = scale * 0.83333f; // approx 5 / 6
 
     if ((gGameFrameCount % 2) != 0) {
@@ -1656,6 +1667,10 @@ void Meteo_MeCrusherEngineGlow_Draw(s32 scale) {
     gSPDisplayList(gMasterDisp++, aBlueSphereDL);
     Matrix_Pop(&gGfxMatrix);
     gSPSetGeometryMode(gMasterDisp++, G_CULL_BACK);
+#ifdef STARSHIP_RTX_PREVIEW
+    gDPNoOpTag(gMasterDisp++, GFX_OBSERVER_EMISSION_END);
+#endif
+
 }
 
 void Meteo_MeCrusher_Draw(MeCrusher* this) {
@@ -1752,11 +1767,18 @@ void Meteo_MeCrusher_Draw(MeCrusher* this) {
 
             Matrix_SetGfxMtx(&gMasterDisp);
 
+#ifdef STARSHIP_RTX_PREVIEW
+            gDPNoOpTag(gMasterDisp++, GFX_OBSERVER_ENGINE_SOURCE(9030 + i));
+            gDPNoOpTag(gMasterDisp++, GFX_OBSERVER_ENGINE_BEGIN);
+#endif
             if (i < 4) {
                 gSPDisplayList(gMasterDisp++, D_ME_6024AD0);
             } else {
                 gSPDisplayList(gMasterDisp++, D_ME_60236F0);
             }
+#ifdef STARSHIP_RTX_PREVIEW
+            gDPNoOpTag(gMasterDisp++, GFX_OBSERVER_EMISSION_END);
+#endif
             Matrix_Pop(&gGfxMatrix);
         }
         FrameInterpolation_RecordCloseChild();
@@ -1805,7 +1827,13 @@ void Meteo_MeCrusher_Draw(MeCrusher* this) {
             }
 
             Matrix_SetGfxMtx(&gMasterDisp);
+#ifdef STARSHIP_RTX_PREVIEW
+            gDPNoOpTag(gMasterDisp++, GFX_OBSERVER_LASER_SOURCE(9110 + i));
+#endif
             gSPDisplayList(gMasterDisp++, aBlueSphereDL);
+#ifdef STARSHIP_RTX_PREVIEW
+            gDPNoOpTag(gMasterDisp++, GFX_OBSERVER_EMISSION_END);
+#endif
             Matrix_Pop(&gGfxMatrix);
             Matrix_RotateX(gGfxMatrix, -M_PI / 6, MTXF_APPLY);
 
@@ -1833,7 +1861,13 @@ void Meteo_MeCrusher_Draw(MeCrusher* this) {
             Matrix_Scale(gGfxMatrix, var_fs1, var_fs1, var_fs1, MTXF_APPLY);
         }
         Matrix_SetGfxMtx(&gMasterDisp);
+#ifdef STARSHIP_RTX_PREVIEW
+        gDPNoOpTag(gMasterDisp++, GFX_OBSERVER_LASER_SOURCE(9114));
+#endif
         gSPDisplayList(gMasterDisp++, aBlueSphereDL);
+#ifdef STARSHIP_RTX_PREVIEW
+        gDPNoOpTag(gMasterDisp++, GFX_OBSERVER_EMISSION_END);
+#endif
         Matrix_Pop(&gGfxMatrix);
         FrameInterpolation_RecordCloseChild();
     }
@@ -1861,7 +1895,14 @@ void Meteo_MeCrusher_Draw(MeCrusher* this) {
                 }
 
                 Matrix_SetGfxMtx(&gMasterDisp);
+#ifdef STARSHIP_RTX_PREVIEW
+                gDPNoOpTag(gMasterDisp++, GFX_OBSERVER_ENGINE_SOURCE(9020));
+                gDPNoOpTag(gMasterDisp++, GFX_OBSERVER_ENGINE_BEGIN);
+#endif
                 gSPDisplayList(gMasterDisp++, D_ME_6023810);
+#ifdef STARSHIP_RTX_PREVIEW
+                gDPNoOpTag(gMasterDisp++, GFX_OBSERVER_EMISSION_END);
+#endif
                 Matrix_Pop(&gGfxMatrix);
                 Matrix_Push(&gGfxMatrix);
                 Matrix_Translate(gGfxMatrix, -700.0f, 0.0f, -(1235.0f - ((var_fs0 - 1.0f) * 89.2f)), MTXF_APPLY);
@@ -1873,7 +1914,14 @@ void Meteo_MeCrusher_Draw(MeCrusher* this) {
                 }
 
                 Matrix_SetGfxMtx(&gMasterDisp);
+#ifdef STARSHIP_RTX_PREVIEW
+                gDPNoOpTag(gMasterDisp++, GFX_OBSERVER_ENGINE_SOURCE(9021));
+                gDPNoOpTag(gMasterDisp++, GFX_OBSERVER_ENGINE_BEGIN);
+#endif
                 gSPDisplayList(gMasterDisp++, D_ME_6023810);
+#ifdef STARSHIP_RTX_PREVIEW
+                gDPNoOpTag(gMasterDisp++, GFX_OBSERVER_EMISSION_END);
+#endif
                 Matrix_Pop(&gGfxMatrix);
             }
             FrameInterpolation_RecordCloseChild();
@@ -1884,7 +1932,7 @@ void Meteo_MeCrusher_Draw(MeCrusher* this) {
         Matrix_Push(&gGfxMatrix);
         Matrix_Translate(gGfxMatrix, 0.0f, 650.0f, 600.0f, MTXF_APPLY);
         Matrix_SetGfxMtx(&gMasterDisp);
-        Meteo_MeCrusherEngineGlow_Draw(this->swork[0] - 1);
+        Meteo_MeCrusherEngineGlow_Draw(this->swork[0] - 1, 0);
         Matrix_Pop(&gGfxMatrix);
     }
 
@@ -1892,7 +1940,7 @@ void Meteo_MeCrusher_Draw(MeCrusher* this) {
         Matrix_Push(&gGfxMatrix);
         Matrix_Translate(gGfxMatrix, 0.0f, -650.0f, 600.0f, MTXF_APPLY);
         Matrix_SetGfxMtx(&gMasterDisp);
-        Meteo_MeCrusherEngineGlow_Draw(this->swork[1] - 1);
+        Meteo_MeCrusherEngineGlow_Draw(this->swork[1] - 1, 1);
         Matrix_Pop(&gGfxMatrix);
     }
 
@@ -2265,6 +2313,7 @@ void Meteo_LevelStart(Player* player) {
             Math_SmoothStepToF(D_ctx_80177A48, 1.0f, 1.0f, 0.01f, 0.0f);
 
             if (player->csTimer == 0) {
+                if (Radio_DeferSceneHandoff(0)) return;
                 AUDIO_PLAY_BGM(gBgmSeqId);
                 gLevelStartStatusScreenTimer = 80;
                 player->state = PLAYERSTATE_ACTIVE;
@@ -2302,6 +2351,7 @@ void Meteo_LevelStart(Player* player) {
 
         case 700:
             Radio_PlayMessage(gMsg_ID_3015, RCID_FOX);
+                Radio_QueueScenePlayerMessage(0);
             break;
     }
 
@@ -2535,6 +2585,7 @@ void Meteo_LevelComplete(Player* player) {
                     gFillScreenRed = gFillScreenGreen = gFillScreenBlue = 0;
                     gFillScreenAlphaStep = 8;
                     if (gFillScreenAlpha == 255) {
+                        if (Radio_DeferSceneHandoff(1)) return;
                         player->state = PLAYERSTATE_NEXT;
                         player->csTimer = 0;
                         gFadeoutType = 4;
@@ -2619,6 +2670,7 @@ void Meteo_LevelComplete(Player* player) {
 
         case 976:
             gShowLevelClearStatusScreen = true;
+            Radio_QueueScenePlayerMessage(1);
             break;
 
         case 1176:
@@ -2731,4 +2783,15 @@ void Meteo_8018ED9C(ActorCutscene* this) {
     this->obj.rot.x = -this->rot_0F4.x;
     this->obj.rot.y = +this->rot_0F4.y + 180.0f;
     this->obj.rot.z = -this->rot_0F4.z;
+}
+
+// The snake body follows a native history ring outside Actor's replicated fields.
+void Meteo_CoopPresentation(CoopStagePresentation* data) {
+    CoopGame_StageInts(data, gMeMoraStatus, ARRAY_COUNT(gMeMoraStatus));
+    CoopGame_StageFloats(data, &gMeMoraXpos[0][0], 200);
+    CoopGame_StageFloats(data, &gMeMoraYpos[0][0], 200);
+    CoopGame_StageFloats(data, &gMeMoraZpos[0][0], 200);
+    CoopGame_StageFloats(data, &gMeMoraXrot[0][0], 200);
+    CoopGame_StageFloats(data, &gMeMoraYrot[0][0], 200);
+    CoopGame_StageFloats(data, &gMeMoraZrot[0][0], 200);
 }

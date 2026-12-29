@@ -1,4 +1,7 @@
+#include "port/network/CoopNetwork.h"
 #include "Engine.h"
+#include <imgui_internal.h>
+#include "libultraship/src/controller/controldevice/controller/mapping/sdl/SDLAxisDirectionToButtonMapping.h"
 #include "ui/ImguiUI.h"
 #include "StringHelper.h"
 
@@ -43,6 +46,7 @@
 
 #include <Fast3D/interpreter.h>
 #include <filesystem>
+#include "port/graphics/RtxPreview.h"
 
 #ifdef __SWITCH__
 #include <port/switch/SwitchImpl.h>
@@ -102,6 +106,12 @@ GameEngine::GameEngine() {
 
     if (std::filesystem::exists(assets_path)) {
         archiveFiles.push_back(assets_path);
+    } else {
+        ShowMessage("Starship - Missing port assets",
+                    "starship.o2r was not found.\n\nExtract the entire Starship package, and keep "
+                    "starship.o2r beside Starship.exe. The sf64.o2r game archive alone is not enough.",
+                    SDL_MESSAGEBOX_ERROR);
+        exit(1);
     }
 
     if (const std::string patches_path = Ship::Context::GetPathRelativeToAppDirectory("mods");
@@ -250,7 +260,7 @@ GameEngine::GameEngine() {
 
     loader->RegisterResourceFactory(std::make_shared<SF64::ResourceFactoryBinarySampleV1>(), RESOURCE_FORMAT_BINARY,
                                     "Sample", static_cast<uint32_t>(SF64::ResourceType::Sample), 1);
-    
+
     loader->RegisterResourceFactory(std::make_shared<SF64::ResourceFactoryXMLSampleV0>(), RESOURCE_FORMAT_XML,
                                     "Sample", static_cast<uint32_t>(SF64::ResourceType::Sample), 0);
 
@@ -297,6 +307,8 @@ void GameEngine::Create() {
     instance->AudioInit();
     DisplayListPatch::Run();
     GameUI::SetupGuiElements();
+    RtxPreview::Install(std::static_pointer_cast<Fast::Fast3dWindow>(Ship::Context::GetInstance()->GetWindow())
+                            ->GetInterpreterWeak().lock().get());
 #if defined(__SWITCH__) || defined(__WIIU__)
     CVarRegisterInteger("gControlNav", 1); // always enable controller nav on switch/wii u
     osSetTime(0);
@@ -305,6 +317,8 @@ void GameEngine::Create() {
 }
 
 void GameEngine::Destroy() {
+    RtxPreview::Shutdown();
+    CoopNetwork_Shutdown();
     PortEnhancements_Exit();
     AudioExit();
     for (auto ptr : MemoryPool) {
@@ -404,7 +418,7 @@ void GameEngine::HandleAudioThread() {
 #endif
         AudioPlayerPlayFrame((u8*) audio_buffer,
                              num_audio_samples * (sizeof(int16_t) * num_audio_channels * AUDIO_FRAMES_PER_UPDATE));
-        
+
         audio.processing = false;
         audio.cv_from_thread.notify_one();
     }
@@ -551,6 +565,11 @@ uint32_t GameEngine::GetInterpolationFrameCount()
 	return ceil((float)GetInterpolationFPS() / (60.0f / gVIsPerFrame));
 }
 
+extern "C" void GameEngine_LogAudioSequence(int32_t player, int32_t sequence, const void* data) {
+    if (data == nullptr) SPDLOG_ERROR("[Audio sequence load failed] player={} sequence={}; sequence remains disabled", player, sequence);
+    else SPDLOG_INFO("[Audio sequence loaded] player={} sequence={}", player, sequence);
+}
+
 extern "C" uint32_t GameEngine_GetInterpolationFrameCount() {
 	return GameEngine::GetInterpolationFrameCount();
 }
@@ -624,6 +643,34 @@ Fast::Interpreter* GameEngine_GetInterpreter() {
              ->GetInterpreterWeak()
              .lock()
              .get();
+}
+
+extern "C" int GameEngine_GetMouseTurret(float* x, float* y) {
+    if (!CVarGetInteger("gMouseTurretAim", 0) || !ImGui::GetCurrentContext()) return 0;
+    if (ImGui::GetIO().AppFocusLost) return 0;
+    auto window = Ship::Context::GetInstance()->GetWindow();
+    auto gui = window->GetGui();
+    // The game image is itself an ImGui item. Hovering it must allow aiming.
+    ImGuiWindow* hovered = ImGui::GetCurrentContext()->HoveredWindow;
+    ImGuiWindow* game = ImGui::FindWindowByName("Main Game");
+    if ((gui->GetMenu() && gui->GetMenu()->IsVisible()) ||
+        (hovered && game && hovered->RootWindow != game->RootWindow) ||
+        gui->IsMouseOverActivePopup()) return 0;
+    const auto viewport = GameEngine_GetInterpreter()->mGameWindowViewport;
+    if (viewport.width <= 0 || viewport.height <= 0) return 0;
+    const auto mouse = window->GetMousePos();
+    const float nx = float(mouse.x - viewport.x) / viewport.width;
+    const float ny = float(mouse.y - viewport.y) / viewport.height;
+    if (nx < 0 || nx > 1 || ny < 0 || ny > 1) return 0;
+    *x = nx * 2.0f - 1.0f;
+    *y = 1.0f - ny * 2.0f;
+    return 1;
+}
+
+extern "C" int GameEngine_GetMouseTurretButton(void) {
+    float x,y;
+    if (!GameEngine_GetMouseTurret(&x,&y)) return -1;
+    return Ship::Context::GetInstance()->GetWindow()->GetMouseState(static_cast<Ship::MouseBtn>(0)) ? 1 : 0;
 }
 
 extern "C" float GameEngine_GetAspectRatio() {
@@ -843,6 +890,30 @@ extern "C" void GameEngine_Free(void* ptr) {
             free(ptr);
             MemoryPool.erase(it);
             break;
+        }
+    }
+}
+
+extern "C" void CoopGame_RemapSecondaryInput(void* rawPads) {
+    if (!CoopNetwork_IsPlaying()) return;
+    auto* pads=static_cast<OSContPad*>(rawPads);
+    auto deck=Ship::Context::GetInstance()->GetControlDeck();
+    for(uint8_t port=0;port<4;++port) {
+        auto controller=deck->GetControllerByPort(port);
+        if(!controller)continue;
+        auto brake=controller->GetButton(BTN_CDOWN);
+        if(!brake)continue;
+        CONTROLLERBUTTONS_T brakeHeld=0,cycleHeld=0;
+        bool hasTrigger=false;
+        for(const auto& [id,mapping]:brake->GetAllButtonMappings()) {
+            auto axis=std::dynamic_pointer_cast<Ship::SDLAxisDirectionToButtonMapping>(mapping);
+            CONTROLLERBUTTONS_T contribution=0;mapping->UpdatePad(contribution);
+            if(axis && axis->GetControllerAxis()==SDL_CONTROLLER_AXIS_TRIGGERLEFT) {
+                hasTrigger=true;if(contribution)cycleHeld=COOP_SECONDARY_CYCLE;
+            } else brakeHeld|=contribution;
+        }
+        if(hasTrigger) {
+            pads[port].button=(pads[port].button & ~BTN_CDOWN)|brakeHeld|cycleHeld;
         }
     }
 }

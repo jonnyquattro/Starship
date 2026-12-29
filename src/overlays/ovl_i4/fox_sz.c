@@ -1,3 +1,4 @@
+#include "port/network/CoopNetwork.h"
 /*
  * File: fox_sx.c
  * System: Sector Z
@@ -183,7 +184,7 @@ void SectorZ_Missile_Update(ActorAllRange* this) {
     }
 
     s32 bugFixCond;
-    if (CVarGetInteger("gSzMissileBug", 0) == 1) {
+    if (CoopNetwork_GameSetting("gSzMissileBug", 0) == 1) {
         bugFixCond = 0;
     } else {
         bugFixCond = (gPlayer[0].state == PLAYERSTATE_GFOX_REPAIR);
@@ -487,10 +488,10 @@ void SectorZ_EnemyUpdate(ActorAllRange* this) {
 bool SectorZ_GFoxArwingRepair(Player* player) {
     // clang-format off
     if (player->state == PLAYERSTATE_ACTIVE) {
-        if ((player->yRot_114 > 30.0f) && 
-            (player->yRot_114 < 150.0f) && 
+        if ((player->yRot_114 > 30.0f) &&
+            (player->yRot_114 < 150.0f) &&
             (fabsf(player->pos.x - 1270.0f) < 450.0f) &&
-            (fabsf(player->pos.y - 265.0f) < 100.0f) && 
+            (fabsf(player->pos.y - 265.0f) < 100.0f) &&
             (fabsf(player->trueZpos) < 172.0f)) {
             player->state = PLAYERSTATE_GFOX_REPAIR;
             player->csState = 0;
@@ -996,6 +997,7 @@ void SectorZ_LevelStart(Player* player) {
             }
 
             if (gCsFrameCount == 820) {
+                if (Radio_DeferSceneHandoff(0)) return;
                 Audio_KillSfxById(NA_SE_DEMO_SIREN);
                 player->state = PLAYERSTATE_ACTIVE;
                 player->unk_01C = player->unk_018 = player->unk_014 = 0.f;
@@ -1035,6 +1037,7 @@ void SectorZ_LevelStart(Player* player) {
 
         case 560:
             Radio_PlayMessage(gMsg_ID_16020, RCID_FOX);
+                Radio_QueueScenePlayerMessage(0);
             break;
 
         case 700:
@@ -1164,6 +1167,14 @@ void SectorZ_CsLevelCompleteKattInit(void) {
 }
 
 void SectorZ_LevelComplete(Player* player) {
+    // Publish the result before either peer presents the clear banner.
+    if (!CoopNetwork_IsClient()) {
+        gMissionStatus = gGreatFoxIntact ? MISSION_ACCOMPLISHED : MISSION_COMPLETE;
+    }
+    gRadarMissileAlarmTimer = 0;
+    Audio_KillSfxById(NA_SE_MISSILE_ALARM);
+    Audio_KillSfxById(NA_SE_DEMO_SIREN);
+
     s32 i;
     Vec3f src;
     Vec3f dest;
@@ -1284,7 +1295,7 @@ void SectorZ_LevelComplete(Player* player) {
 
             if ((gCsFrameCount == 210) && gGreatFoxIntact) {
                 gLevelClearScreenTimer = 100;
-                gMissionStatus = MISSION_ACCOMPLISHED;
+                if (!CoopNetwork_IsClient()) { gMissionStatus = MISSION_ACCOMPLISHED; }
             }
 
             if ((gCsFrameCount == 230) && sKattEnabled) {
@@ -1425,6 +1436,7 @@ void SectorZ_LevelComplete(Player* player) {
                 gFillScreenRed = gFillScreenGreen = gFillScreenBlue = 0;
                 gFillScreenAlphaStep = 8;
                 if (gFillScreenAlpha == 255) {
+                    if (Radio_DeferSceneHandoff(1)) return;
                     player->state = PLAYERSTATE_NEXT;
                     player->csTimer = 0;
                     gFadeoutType = 4;
@@ -1551,6 +1563,7 @@ void SectorZ_LevelComplete(Player* player) {
 
         case 2277:
             gShowLevelClearStatusScreen = true;
+            Radio_QueueScenePlayerMessage(1);
             break;
 
         case 2477:
@@ -1559,10 +1572,10 @@ void SectorZ_LevelComplete(Player* player) {
 
         case 1370:
             if (gGreatFoxIntact) {
-                gMissionStatus = MISSION_ACCOMPLISHED;
+                if (!CoopNetwork_IsClient()) { gMissionStatus = MISSION_ACCOMPLISHED; }
             } else {
                 AUDIO_PLAY_BGM(NA_BGM_COURSE_FAILURE);
-                gMissionStatus = MISSION_COMPLETE;
+                if (!CoopNetwork_IsClient()) { gMissionStatus = MISSION_COMPLETE; }
             }
             break;
 
@@ -1898,7 +1911,7 @@ void SectorZ_LoadLevelObjects(void) {
         }
     }
 
-    if (CVarGetInteger("gSzActorFix", 0) == 1) {
+    if (CoopNetwork_GameSetting("gSzActorFix", 0) == 1) {
         j = 48;
     } else {
         j = 50;

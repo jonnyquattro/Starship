@@ -271,6 +271,7 @@ void Fortuna_UpdateEvents(ActorEvent* this) {
                 team->timer_0BC = 3;
 
                 if (gCsFrameCount == 264) {
+                    if (Radio_DeferSceneHandoff(0)) return;
                     team->state = 2;
                     this->state = 2;
                     player->state = PLAYERSTATE_ACTIVE;
@@ -307,6 +308,7 @@ void Fortuna_UpdateEvents(ActorEvent* this) {
             }
 
             if ((gControllerPress->button & START_BUTTON) || (gAllRangeEventTimer == (gAllRangeSpawnEvent + 440))) {
+                if (Radio_DeferSceneHandoff(0)) return;
                 this->state = 2;
                 player->state = PLAYERSTATE_ACTIVE;
                 Camera_Update360(player, true);
@@ -361,6 +363,7 @@ void Fortuna_UpdateEvents(ActorEvent* this) {
             }
 
             if (this->iwork[0] == 250) {
+                if (Radio_DeferSceneHandoff(0)) return;
                 this->state = 2;
                 player->state = PLAYERSTATE_ACTIVE;
 
@@ -796,7 +799,9 @@ void Fortuna_LevelComplete(Player* player) {
 
             gBosses[0].swork[0] = 1;
 
-            if ((FoBase_ExplodeCs(&gBosses[0]) == 2) || (gMissionStatus != MISSION_COMPLETE)) {
+            // A defused bomb goes straight to departure; do not initialize the
+            // destruction camera/effects on the accomplished branch.
+            if ((gMissionStatus != MISSION_COMPLETE) || (FoBase_ExplodeCs(&gBosses[0]) == 2)) {
                 Play_ClearObjectData();
                 if (gMissionStatus == MISSION_COMPLETE) {
                     player->csState = 10;
@@ -1114,6 +1119,7 @@ void Fortuna_LevelComplete(Player* player) {
             }
 
             if (gCsFrameCount == 1382) {
+                if (Radio_DeferSceneHandoff(1)) return;
                 player->state = PLAYERSTATE_NEXT;
                 player->csTimer = 0;
                 gFadeoutType = 4;
@@ -1294,6 +1300,7 @@ void Fortuna_LevelComplete(Player* player) {
 
                 case 1080:
                     gShowLevelClearStatusScreen = true;
+                    Radio_QueueScenePlayerMessage(1);
                     break;
 
                 case 1240:
@@ -1337,6 +1344,7 @@ void Fortuna_LevelComplete(Player* player) {
                 gFillScreenAlphaTarget = 255;
                 gFillScreenAlphaStep = 16;
                 if (gFillScreenAlpha == 255) {
+                    if (Radio_DeferSceneHandoff(1)) return;
                     player->state = PLAYERSTATE_NEXT;
                     player->csTimer = 0;
                     gFadeoutType = 4;
@@ -1427,6 +1435,7 @@ void Fortuna_LevelComplete(Player* player) {
         switch (gCsFrameCount) {
             case 1020:
                 gShowLevelClearStatusScreen = true;
+                Radio_QueueScenePlayerMessage(1);
                 break;
             case 1220:
                 gShowLevelClearStatusScreen = false;

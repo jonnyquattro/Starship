@@ -64,6 +64,15 @@ typedef enum RadioCharacterId {
 } RadioCharacterId;
 
 void Radio_PlayMessage(u16*, RadioCharacterId);
+void Radio_PlayPlayerMessage(u16*, RadioCharacterId);
+void Radio_QueuePlayerMessage(int human);
+void Radio_UpdatePlayerMessage(void);
+void Radio_ClearPlayerMessage(void);
+void Radio_QueueScenePlayerMessage(int ending);
+void Radio_ResetPlayerScenes(void);
+bool Radio_HoldPlayerScene(void);
+void Radio_SetPlayerSceneHold(bool hold);
+bool Radio_DeferSceneHandoff(int ending);
 void Radio_CalculatePositions();
 void func_radio_800BB388(void);
 void Radio_Draw(void);

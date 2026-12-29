@@ -16,6 +16,8 @@ struct Options {
     ImVec4 messageColor = ImVec4(0.7f, 0.7f, 0.7f, 1.0f);
     std::string suffix = "";
     ImVec4 suffixColor = ImVec4(1.0f, 0.5f, 0.5f, 1.0f);
+    bool achievement = false;
+    float fontScale = 0.0f; // Zero uses the user's notification size.
     float remainingTime = 0.0f; // Seconds
 };
 

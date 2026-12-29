@@ -42,8 +42,11 @@ if (WIN32)
 include(cmake/automate-vcpkg.cmake)
 set(VCPKG_TRIPLET x64-windows-static)
 set(VCPKG_TARGET_TRIPLET x64-windows-static)
-vcpkg_bootstrap()
-vcpkg_install_packages(zlib bzip2 libzip libpng sdl2 glew glfw3 nlohmann-json tinyxml2 spdlog libogg libvorbis)
+option(STARSHIP_USE_EXISTING_VCPKG "Use an already populated vcpkg toolchain without updating it" OFF)
+if(NOT STARSHIP_USE_EXISTING_VCPKG)
+    vcpkg_bootstrap()
+    vcpkg_install_packages(zlib bzip2 libzip libpng sdl2 glew glfw3 nlohmann-json tinyxml2 spdlog libogg libvorbis)
+endif()
 
 set_property(DIRECTORY ${CMAKE_SOURCE_DIR} PROPERTY VS_STARTUP_PROJECT ${PROJECT_NAME})
 set_property(DIRECTORY ${CMAKE_SOURCE_DIR} PROPERTY VS_DEBUGGER_WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
@@ -270,9 +273,15 @@ include_directories(
   ${dr_libs_SOURCE_DIR}
 )
 
+include(cmake/ApplyLibultrashipPatch.cmake)
 add_subdirectory(libultraship ${CMAKE_CURRENT_SOURCE_DIR}/libultraship)
 add_dependencies(${PROJECT_NAME} libultraship)
 target_link_libraries(${PROJECT_NAME} PRIVATE libultraship)
+if(NOT CMAKE_SYSTEM_NAME MATCHES "NintendoSwitch|CafeOS|iOS")
+    add_subdirectory(third_party/coopnet)
+    target_link_libraries(${PROJECT_NAME} PRIVATE starship_coopnet)
+    target_compile_definitions(${PROJECT_NAME} PRIVATE STARSHIP_COOPNET)
+endif()
 
 if (CMAKE_SYSTEM_NAME STREQUAL "Windows")
     target_compile_definitions(${PROJECT_NAME} PRIVATE
@@ -689,3 +698,12 @@ endif()
 
 set(CPACK_PROJECT_CONFIG_FILE ${CMAKE_SOURCE_DIR}/cmake/configure-packaging.cmake)
 include(cmake/packaging.cmake)
+
+option(STARSHIP_RTX_PREVIEW "Build the optional Windows RTGL1 geometry preview" OFF)
+if(STARSHIP_RTX_PREVIEW)
+    if(NOT WIN32)
+        message(FATAL_ERROR "RTX preview currently supports Windows only")
+    endif()
+    target_compile_definitions(Starship PRIVATE STARSHIP_RTX_PREVIEW)
+    target_include_directories(Starship PRIVATE third_party/rtgl1/include)
+endif()

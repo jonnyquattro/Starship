@@ -1,3 +1,4 @@
+#include "port/network/CoopNetwork.h"
 #include "global.h"
 #include "mods.h"
 
@@ -5,9 +6,15 @@ u16* Message_PtrFromId(u16 msgId) {
     s32 i;
     MsgLookup* lookup = (MsgLookup*) LOAD_ASSET(gMsgLookup);
 
+    if (lookup == NULL) return NULL;
+
     while (lookup->msgId != -1) {
         if (lookup->msgId == msgId) {
-            return ResourceGetDataByName(lookup->path);
+            // Resource reloads can replace decoded storage. Refresh the owning lookup
+            // so Radio_PlayMessage can recover this same message identity for voice audio.
+            u16* message = ResourceGetDataByName(lookup->path);
+            if (message != NULL) lookup->msgPtr = message;
+            return message;
         }
         lookup++;
     }
@@ -17,6 +24,8 @@ u16* Message_PtrFromId(u16 msgId) {
 u16 Message_IdFromPtr(u16* msgPtr) {
     s32 i;
     MsgLookup* lookup = (MsgLookup*) LOAD_ASSET(gMsgLookup);
+
+    if (lookup == NULL || msgPtr == NULL) return -1;
 
     while (lookup->msgPtr != NULL) {
         if (GameEngine_OTRSigCheck(msgPtr)) {
@@ -50,7 +59,7 @@ s32 Message_GetCharCount(u16* msgPtr) {
     s32 count = 0;
     u16* msgChar = LOAD_ASSET(msgPtr);
 
-    if (CVarGetInteger("gLevelSelector", 0) && gCurrentLevel == 6) {
+    if (CoopNetwork_GameSetting("gLevelSelector", 0) && gCurrentLevel == 6) {
         return 0;
     }
 

@@ -112,7 +112,7 @@ typedef enum LaserStrength {
     /* 1 */ LASERS_TWIN,
     /* 2 */ LASERS_HYPER,
     /* 3 */ LASERS_UNK_3,
-    /* 4 */ LASERS_MAX,
+    /* 10 */ LASERS_MAX = 10, // Co-op tiers 0..9; native solo pickups still cap at LASERS_HYPER.
 } LaserStrength;
 
 typedef struct PlayerShot {
@@ -132,6 +132,8 @@ typedef struct PlayerShot {
     /* 0x64 */ s32 timer;
     /* 0x68 */ s32 sourceId;
     /* 0x6C */ u8 bonus;
+    u8 bombTier; // Bomb level at launch, independent of later upgrades.
+    u8 laserTier; // Weapon level at spawn; upgrades cannot recolor or strengthen an in-flight shot.
 } PlayerShot; // size = 0x70
 
 typedef struct ArwingInfo {

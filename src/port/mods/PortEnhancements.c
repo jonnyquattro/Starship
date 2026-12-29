@@ -1,3 +1,4 @@
+#include "port/network/CoopNetwork.h"
 #include "PortEnhancements.h"
 #include "global.h"
 #include "hit64.h"
@@ -15,7 +16,7 @@ void OnDisplayUpdatePost(IEvent* event) {
     KillBoss();
 #endif
 
-    if (CVarGetInteger("gDebugSpeedControl", 0) == 1) {
+    if (CoopNetwork_GameSetting("gDebugSpeedControl", 0) == 1) {
         Player* player = gPlayer;
         static s32 prevSpeed;
         static bool debugFreeze = false;
@@ -36,7 +37,7 @@ void OnDisplayUpdatePost(IEvent* event) {
         }
     }
 
-    if (CVarGetInteger("gDebugJumpToMap", 0) == 1) {
+    if (CoopNetwork_GameSetting("gDebugJumpToMap", 0) == 1) {
         Player* pl = &gPlayer[0];
 
         if ((gGameState != GSTATE_PLAY) || (gPlayState <= PLAY_INIT)) {
@@ -59,7 +60,7 @@ void OnDisplayUpdatePost(IEvent* event) {
         }
     }
 
-    if (CVarGetInteger("gDebugWarpZone", 0) == 1) {
+    if (CoopNetwork_GameSetting("gDebugWarpZone", 0) == 1) {
         if ((gGameState != GSTATE_PLAY) || (gPlayState <= PLAY_INIT)) {
             return;
         }
@@ -85,14 +86,14 @@ void OnDisplayUpdatePost(IEvent* event) {
         }
     }
 
-    if (CVarGetInteger("gDebugNoCollision", 0) == 1) {
+    if (CoopNetwork_GameSetting("gDebugNoCollision", 0) == 1) {
         if ((gGameState != GSTATE_PLAY) || (gPlayState <= PLAY_INIT)) {
             return;
         }
         gPlayer->mercyTimer = 1000;
     }
 
-    if (CVarGetInteger("gDebugLevelComplete", 0) == 1) {
+    if (CoopNetwork_GameSetting("gDebugLevelComplete", 0) == 1) {
         Player* pl = &gPlayer[0];
         if ((gGameState != GSTATE_PLAY) || (gPlayState <= PLAY_INIT)) {
             return;
@@ -109,7 +110,7 @@ void OnDisplayUpdatePost(IEvent* event) {
         }
     }
 
-    if (CVarGetInteger("gDebugJumpToAllRange", 0) == 1) {
+    if (CoopNetwork_GameSetting("gDebugJumpToAllRange", 0) == 1) {
         Player* pl2 = &gPlayer[0];
 
         if ((gLevelMode != LEVELMODE_ALL_RANGE) && (gControllerPress[0].button & L_TRIG)) {
@@ -119,32 +120,32 @@ void OnDisplayUpdatePost(IEvent* event) {
 
     // Cheats start here
 
-    if (CVarGetInteger("gInfiniteLives", 0) == 1) {
+    if (CoopNetwork_GameSetting("gInfiniteLives", 0) == 1) {
         if ((gGameState != GSTATE_PLAY) || (gPlayState <= PLAY_INIT)) {
             return;
         }
         gLifeCount[0] = 9;
     }
 
-    if (CVarGetInteger("gInfiniteBombs", 0) == 1) {
+    if (!CoopNetwork_IsPlaying() && CoopNetwork_GameSetting("gInfiniteBombs", 0) == 1) {
         if ((gGameState != GSTATE_PLAY) || (gPlayState <= PLAY_INIT)) {
             return;
         }
         gBombCount[0] = 9;
     }
 
-    if (CVarGetInteger("gHyperLaser", 0) == 1) {
+    if (CoopNetwork_GameSetting("gHyperLaser", 0) == 1) {
         if ((gGameState != GSTATE_PLAY) || (gPlayState <= PLAY_INIT)) {
             return;
         }
         gLaserStrength[0] = LASERS_HYPER;
     }
 
-    if (CVarGetInteger("gScoreEditor", 0) == 1) {
+    if (CoopNetwork_GameSetting("gScoreEditor", 0) == 1) {
         if ((gGameState != GSTATE_PLAY) || (gPlayState <= PLAY_INIT)) {
             return;
         }
-        gHitCount = CVarGetInteger("gScoreEditValue", 1);
+        gHitCount = CoopNetwork_GameSetting("gScoreEditValue", 1);
     }
     Hit64_Main();
     // ground testing
@@ -164,24 +165,24 @@ void OnGameUpdatePost(IEvent* event) {
 #if MODS_RAM_MOD == 1
     RamMod_Update();
 #endif
-    if (CVarGetInteger("gSpawnerMod", 0) == 1) {
+    if (CoopNetwork_GameSetting("gSpawnerMod", 0) == 1) {
         Spawner();
     }
 }
 
 void OnPlayUpdateEvent(IEvent* event) {
-    bool debugPaused = CVarGetInteger("gDebugPause", 0);
+    bool debugPaused = CoopNetwork_GameSetting("gDebugPause", 0);
     bool shouldRepause = false;
-    if (CVarGetInteger("gLToDebugPause", 0)) {
+    if (CoopNetwork_GameSetting("gLToDebugPause", 0)) {
         if (gControllerPress[0].button & L_TRIG) {
             CVarSetInteger("gDebugPause", !debugPaused);
-            shouldRepause = debugPaused && CVarGetInteger("gLToFrameAdvance", 0);
+            shouldRepause = debugPaused && CoopNetwork_GameSetting("gLToFrameAdvance", 0);
         }
     } else {
         CVarSetInteger("gDebugPause", 0); // Unpause if we disable the shortcut
     }
 
-    event->cancelled = CVarGetInteger("gDebugPause", 0);
+    event->cancelled = CoopNetwork_GameSetting("gDebugPause", 0);
     if (shouldRepause) {
         CVarSetInteger("gDebugPause", 1);
     }
@@ -193,7 +194,7 @@ void RefillBoostMeter(Player* player) {
     }
 }
 void OnPlayerUpdatePost(PlayerPostUpdateEvent* event) {
-    if (CVarGetInteger("gInfiniteBoost", 0) == 1) {
+    if (CoopNetwork_GameSetting("gInfiniteBoost", 0) == 1) {
         if (event->player->boostSpeed < 0.0f) {
             event->player->boostSpeed += 0.5f;
             if (event->player->boostSpeed > 0.0f) {
@@ -204,18 +205,18 @@ void OnPlayerUpdatePost(PlayerPostUpdateEvent* event) {
 }
 
 void OnPlayerBoost(PlayerActionBoostEvent* event) {
-    if (CVarGetInteger("gInfiniteBoost", 0) == 1) {
+    if (CoopNetwork_GameSetting("gInfiniteBoost", 0) == 1) {
         RefillBoostMeter(event->player);
     }
 }
 void OnPlayerBrake(PlayerActionBrakeEvent* event) {
-    if (CVarGetInteger("gInfiniteBoost", 0) == 1) {
+    if (CoopNetwork_GameSetting("gInfiniteBoost", 0) == 1) {
         RefillBoostMeter(event->player);
     }
 }
 
 void OnPlayerShootPost(PlayerActionPostShootEvent* event) {
-    event->shot->timer *= CVarGetInteger("gLaserRangeMult", 100) / 100.0f;
+    event->shot->timer *= CoopNetwork_GameSetting("gLaserRangeMult", 100) / 100.0f;
 }
 
 void OnItemGoldRingDraw(ObjectDrawPostSetupEvent* event) {

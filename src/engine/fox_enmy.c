@@ -1,4 +1,7 @@
 #include "global.h"
+#include "port/network/CoopNetwork.h"
+#include "port/network/CoopRandomizer.h"
+#include "port/network/CoopCustomization.h"
 #include "assets/ast_corneria.h"
 #include "assets/ast_sector_x.h"
 #include "assets/ast_sector_y.h"
@@ -78,6 +81,7 @@ u32 gWarpRingSfx[] = {
 };
 
 void Object_PlayerSfx(f32* pos, u32 sfxId, s32 playerNum) {
+    if (!CoopGame_PlayerSfxAllowed(playerNum, sfxId)) return;
     PRINTF("CHIME SET \n");
     PRINTF("BOMB SET 1\n");
     PRINTF("BOMB SET 2\n");
@@ -148,6 +152,12 @@ bool func_enmy_80061148(Vec3f* arg0, f32 arg1) {
 void Object_SetInfo(ObjectInfo* info, u32 objId) {
     *info = gObjectInfo[objId];
     info->hitbox = SEGMENTED_TO_VIRTUAL(gObjectInfo[objId].hitbox);
+    // Arena scenery always draws a display list. The legacy rail entry is a callback.
+    // Set its arena representation here, including client replica reconstruction.
+    if (objId == OBJ_SCENERY_SY_SHOGUN_SHIP && gLevelMode == LEVELMODE_ALL_RANGE) {
+        info->dList = aSySaruzinDL;
+        info->drawType = 0;
+    }
     if (gLevelMode == LEVELMODE_TURRET) {
         info->cullDistance += 200.0f;
     }
@@ -172,6 +182,9 @@ void Sprite_Initialize(Sprite* this) {
 }
 
 void Actor_Initialize(Actor* this) {
+    uintptr_t address = (uintptr_t) this, base = (uintptr_t) gActors;
+    if (address >= base && address < base + sizeof(gActors) && (address - base) % sizeof(Actor) == 0)
+        CoopRandomizer_ActorInitialized((address - base) / sizeof(Actor));
     s32 i;
     u8* ptr = (u8*) this;
 
@@ -210,7 +223,9 @@ void Effect_Initialize(Effect* this) {
     this->scale2 = 1.0f;
 }
 
+void Scenery_RecordVisualBirth(s32 index);
 void Scenery_Load(Scenery* this, ObjectInit* objInit) {
+    Scenery_RecordVisualBirth(this-gScenery);
     Scenery_Initialize(this);
     this->obj.status = OBJ_INIT;
     this->obj.pos.z = -objInit->zPos1;
@@ -238,8 +253,10 @@ void Sprite_Load(Sprite* this, ObjectInit* objInit) {
     Object_SetInfo(&this->info, this->obj.id);
 }
 
+void ActorEvent_RecordVisualBirth(s32 index);
 void Actor_Load(Actor* this, ObjectInit* objInit) {
     Actor_Initialize(this);
+    ActorEvent_RecordVisualBirth(this-gActors);
     this->obj.status = OBJ_INIT;
     this->obj.pos.z = -objInit->zPos1;
     this->obj.pos.z += -3000.0f + objInit->zPos2;
@@ -393,6 +410,7 @@ void func_enmy_80061E48(Actor* this, f32 xPos, f32 yPos, f32 zPos) {
     Object_SetInfo(&this->info, this->obj.id);
 }
 
+void ActorEvent_RecordVisualBirth(s32 index);
 void ActorEvent_Load(ActorEvent* this, ObjectInit* objInit, s32 index) {
     Vec3f src;
 
@@ -410,6 +428,7 @@ void ActorEvent_Load(ActorEvent* this, ObjectInit* objInit, s32 index) {
     this->timer_0C2 = 10;
     this->eventType = EVID_FFF;
     this->aiType = objInit->id - ACTOR_EVENT_ID;
+    ActorEvent_RecordVisualBirth(index);
 
     Object_SetInfo(&this->info, this->obj.id);
 
@@ -1760,6 +1779,7 @@ void Actor_Despawn(Actor* this) {
     } else if (!((this->obj.id == OBJ_ACTOR_ALLRANGE) && (this->animFrame == 1))) {
         if ((this->dmgSource == AI360_FOX + 1) && (this->info.bonus != 0)) {
             gHitCount += this->info.bonus;
+            CoopRandomizer_EnemyDefeated(this->index, this->obj.pos.x, this->obj.pos.y, this->obj.pos.z);
             D_ctx_80177850 = 15;
 
             if ((gLevelMode == LEVELMODE_ALL_RANGE) && (gDropHitCountItem != 0)) {
@@ -2196,23 +2216,27 @@ void ActorSupplies_Draw(ActorEvent* this) {
                        gAmbientB);
 }
 
-void func_enmy_80067A40(void) {
-    AUDIO_PLAY_SFX(NA_SE_WING_REPAIR, gPlayer[0].sfxSource, 0);
+static void Item_RepairPlayerWings(s32 playerNum) {
+    AUDIO_PLAY_SFX(NA_SE_WING_REPAIR, gPlayer[playerNum].sfxSource, playerNum);
 
-    if (gPlayer[0].arwing.rightWingState <= WINGSTATE_BROKEN) {
-        gRightWingFlashTimer[0] = 1050;
-        gPlayer[0].arwing.rightWingState = WINGSTATE_INTACT;
+    if (gPlayer[playerNum].arwing.rightWingState <= WINGSTATE_BROKEN) {
+        gRightWingFlashTimer[playerNum] = 1050;
+        gPlayer[playerNum].arwing.rightWingState = WINGSTATE_INTACT;
     }
-    if (gPlayer[0].arwing.leftWingState <= WINGSTATE_BROKEN) {
-        gLeftWingFlashTimer[0] = 1050;
-        gPlayer[0].arwing.leftWingState = WINGSTATE_INTACT;
+    if (gPlayer[playerNum].arwing.leftWingState <= WINGSTATE_BROKEN) {
+        gLeftWingFlashTimer[playerNum] = 1050;
+        gPlayer[playerNum].arwing.leftWingState = WINGSTATE_INTACT;
     }
 
     if (gExpertMode) {
-        gRightWingHealth[0] = gLeftWingHealth[0] = 10;
+        gRightWingHealth[playerNum] = gLeftWingHealth[playerNum] = 10;
     } else {
-        gRightWingHealth[0] = gLeftWingHealth[0] = 60;
+        gRightWingHealth[playerNum] = gLeftWingHealth[playerNum] = 60;
     }
+}
+
+void func_enmy_80067A40(void) {
+    Item_RepairPlayerWings(0);
 }
 
 void Item1up_Update(Item1UP* this) {
@@ -2257,10 +2281,16 @@ void ItemPickup_Update(Item* this) {
                     this->timer_48 = 20;
                     this->unk_50 = 60.0f;
 
-                    gLaserStrength[this->playerNum]++;
-                    if (gLaserStrength[this->playerNum] > LASERS_HYPER) {
-                        gLaserStrength[this->playerNum] = LASERS_HYPER;
+                    if (this->bombUpgrade) {
+                        if (gCoopBombTier[this->playerNum] < COOP_BOMB_LEVELS - 1) gCoopBombTier[this->playerNum]++;
+                        if (gBombCount[this->playerNum] < 9) gBombCount[this->playerNum]++;
+                        Object_PlayerSfx(gPlayer[this->playerNum].sfxSource, NA_SE_BOMB_GET, this->playerNum);
+                        Object_PlayerSfx(gPlayer[this->playerNum].sfxSource, NA_SE_BOMB_GAUGE_UP, this->playerNum);
+                        break;
                     }
+                    gLaserStrength[this->playerNum]++;
+                    LaserStrength maximum = ((Play_GetPlayerCount() >= 2 && !gVersusMode) && !gVersusMode) ? LASERS_MAX - 1 : LASERS_HYPER;
+                    if (gLaserStrength[this->playerNum] > maximum) gLaserStrength[this->playerNum] = maximum;
 
                     Object_PlayerSfx(gPlayer[this->playerNum].sfxSource, NA_SE_TWIN_LASER_GET, this->playerNum);
 
@@ -2293,12 +2323,17 @@ void ItemPickup_Update(Item* this) {
 }
 
 void ItemLasers_Update(ItemLasers* this) {
-    if (!gVersusMode && ((gPlayer[0].arwing.leftWingState <= WINGSTATE_BROKEN) ||
-                         (gPlayer[0].arwing.rightWingState <= WINGSTATE_BROKEN))) {
+    s32 playerNum = ((Play_GetPlayerCount() >= 2 && !gVersusMode)) ? this->playerNum : 0;
+    if (!gVersusMode && ((Play_GetPlayerCount() < 2) || this->collected) &&
+        ((gPlayer[playerNum].arwing.leftWingState <= WINGSTATE_BROKEN) ||
+         (gPlayer[playerNum].arwing.rightWingState <= WINGSTATE_BROKEN))) {
         this->obj.id = OBJ_ITEM_WING_REPAIR;
         Object_SetInfo(&this->info, this->obj.id);
         this->timer_48 = 2000;
         AUDIO_PLAY_SFX(NA_SE_OB_WING, this->sfxSource, 0);
+        if (this->collected) {
+            ItemWingRepair_Update(this);
+        }
     } else {
         ItemPickup_Update(this);
     }
@@ -2320,10 +2355,14 @@ void ItemSupplyRing_Update(Item* this) {
                     gPlayer[this->playerNum].heal += 32;
                     Object_PlayerSfx(gPlayer[this->playerNum].sfxSource, NA_SE_SHIELD_RING, this->playerNum);
                 } else if (this->obj.id == OBJ_ITEM_GOLD_RING) {
-                    gGoldRingCount[0]++;
-                    if (gGoldRingCount[0] == 3) {
+                    s32 goldRings = Play_CollectGoldRing(this->playerNum);
+                    if (goldRings == 3) {
+                        if ((Play_GetPlayerCount() >= 2 && !gVersusMode)) {
+                            // The compact co-op HUD does not run the solo upgrade animation.
+                            gPlayer[this->playerNum].heal += 128;
+                        }
                         Object_PlayerSfx(gPlayer[this->playerNum].sfxSource, NA_SE_SHIELD_UPGRADE, this->playerNum);
-                    } else if (gGoldRingCount[0] == 6) {
+                    } else if (goldRings == 6) {
                         Object_PlayerSfx(gPlayer[this->playerNum].sfxSource, NA_SE_ONE_UP, this->playerNum);
                         if (gCurrentLevel != LEVEL_TRAINING) {
                             gLifeCount[this->playerNum]++;
@@ -2360,7 +2399,7 @@ void ItemSupplyRing_Update(Item* this) {
             } else {
                 this->obj.pos.y += (gPlayer[this->playerNum].pos.y - this->obj.pos.y) * 0.5f;
             }
-            if (gPlayer[0].alternateView && (gLevelMode == LEVELMODE_ON_RAILS)) {
+            if (gPlayer[this->playerNum].alternateView && (gLevelMode == LEVELMODE_ON_RAILS)) {
                 this->obj.pos.z += (gPlayer[this->playerNum].trueZpos - 300.0f - this->obj.pos.z) * 0.3f;
             } else {
                 this->obj.pos.z += (gPlayer[this->playerNum].trueZpos - this->obj.pos.z) * 0.5f;
@@ -2399,7 +2438,7 @@ void ItemWingRepair_Update(ItemWingRepair* this) {
     Item_CheckBounds(this);
     Item_SpinPickup(this);
     if (this->collected) {
-        func_enmy_80067A40();
+        Item_RepairPlayerWings(this->playerNum);
         Object_Kill(&this->obj, this->sfxSource);
     }
 
@@ -2469,7 +2508,7 @@ void ItemCheckpoint_Update(ItemCheckpoint* this) {
         } else {
             this->obj.pos.y += (gPlayer[this->playerNum].pos.y - this->obj.pos.y) * 0.3f;
         }
-        if (gPlayer[0].alternateView) {
+        if (gPlayer[this->playerNum].alternateView) {
             this->obj.pos.z += (gPlayer[this->playerNum].trueZpos - 200.0f - this->obj.pos.z) * 0.3f;
         } else {
             this->obj.pos.z += (gPlayer[this->playerNum].trueZpos - 100.0f - this->obj.pos.z) * 0.3f;
@@ -2500,7 +2539,7 @@ void ItemCheckpoint_Update(ItemCheckpoint* this) {
             for (i = TEAM_ID_FALCO; i <= TEAM_ID_PEPPY; i++) {
                 gSavedTeamShields[i] = gTeamShields[i];
             }
-            AUDIO_PLAY_SFX(NA_SE_CHECKPOINT, gDefaultSfxSource, 4);
+            Object_PlayerSfx(gPlayer[this->playerNum].sfxSource, NA_SE_CHECKPOINT, this->playerNum);
         }
     }
 }
@@ -2819,6 +2858,28 @@ void Item_Move(Item* this) {
 
 void Actor_Update(Actor* this) {
     s32 i;
+    s32 hitsBefore = gHitCount;
+
+    // The native Macbeth ending owns its train locally, like its cutscene ships.
+    // Its camera follows these actors; freezing them leaves the view over empty track.
+    const bool macbethEndingActor = gCurrentLevel == LEVEL_MACBETH &&
+        gPlayer[0].state == PLAYERSTATE_LEVEL_COMPLETE &&
+        (this->obj.id == OBJ_ACTOR_207 || this->obj.id == OBJ_ACTOR_MA_RAILWAY_SIGNAL ||
+         (this->obj.id >= OBJ_ACTOR_MA_LOCOMOTIVE && this->obj.id <= OBJ_ACTOR_MA_TRAIN_CAR_7));
+    if (CoopNetwork_IsClient() && !macbethEndingActor &&
+        !(this->obj.id == OBJ_ACTOR_CUTSCENE &&
+          (gPlayer[0].state == PLAYERSTATE_LEVEL_INTRO || gPlayer[0].state == PLAYERSTATE_LEVEL_COMPLETE))) {
+        // Damage tint alternates on timer parity. Host snapshots arrive every four
+        // frames, so retaining their parity can hide the flash for its entire life.
+        // Only advance this visual timer; combat AI and damage remain host-owned.
+        if (this->timer_0C6 != 0) this->timer_0C6--;
+        if (gCurrentLevel == LEVEL_SOLAR && this->obj.id == OBJ_ACTOR_EVENT &&
+            this->eventType == EVID_FIREBIRD) {
+            s32 frames = Animation_GetFrameCount(&aSoGoreAnim);
+            if (frames > 0) this->animFrame = (this->animFrame + 1) % frames;
+        }
+        Actor_Move(this); return;
+    }
 
     if (this->timer_0BC != 0) {
         this->timer_0BC--;
@@ -2845,13 +2906,18 @@ void Actor_Update(Actor* this) {
                 gChargeTimers[i] = 0;
             }
         }
-    } else if (this->lockOnTimers[TEAM_ID_FOX] != 0) {
+    } else {
         bool rapidFire = CVarGetInteger("gRapidFire", 0) == 1;
-        if (!(gControllerHold[gMainController].button & A_BUTTON) ||
-            (rapidFire && (gControllerHold[gMainController].button & A_BUTTON))) {
-            this->lockOnTimers[TEAM_ID_FOX]--;
+        for (i = 0; i < Play_GetPlayerCount(); i++) {
+            if (this->lockOnTimers[i] != 0) {
+                s32 controller = Play_GetControllerForPlayer(i);
+                if (!(gControllerHold[controller].button & A_BUTTON) ||
+                    (rapidFire && (gControllerHold[controller].button & A_BUTTON))) {
+                    this->lockOnTimers[i]--;
+                }
+                gChargeTimers[i] = 0;
+            }
         }
-        gChargeTimers[0] = 0;
     }
 
     if (this->timer_0C4 != 0) {
@@ -2891,9 +2957,18 @@ void Actor_Update(Actor* this) {
             break;
         }
     }
+    // Some native enemies award their score directly instead of calling Actor_Despawn.
+    // Count the defeated actor once, regardless of its score/lock-on bonus value.
+    if (gHitCount > hitsBefore && this->info.bonus > 0 &&
+        (this->obj.status == OBJ_FREE || this->obj.status == OBJ_DYING || this->health <= 0))
+        CoopRandomizer_EnemyDefeated(this->index, this->obj.pos.x, this->obj.pos.y, this->obj.pos.z);
 }
 
 void Boss_Update(Boss* this) {
+    if (CoopNetwork_IsClient()) {
+        if (this->timer_05C > 0) this->timer_05C--; // Damage flash alternates between host snapshots.
+        Boss_Move(this); return;
+    }
     if (this->timer_050 != 0) {
         this->timer_050--;
     }
@@ -3006,6 +3081,10 @@ void Sprite_Update(Sprite* this) {
 }
 
 void Item_Update(Item* this) {
+    // Shared pickups and checkpoint rewards are resolved once by the host.
+    // Path change markers still run locally to preserve native path/camera transitions.
+    if (CoopNetwork_IsClient() &&
+        (this->obj.id < OBJ_ITEM_PATH_SPLIT_X || this->obj.id > OBJ_ITEM_PATH_TURN_DOWN)) return;
     if (this->timer_48 != 0) {
         this->timer_48--;
     }
@@ -3018,6 +3097,8 @@ void Item_Update(Item* this) {
             CALL_CANCELLABLE_EVENT(ObjectInitEvent, OBJECT_TYPE_ITEM, this) {
                 this->obj.status = OBJ_ACTIVE;
                 Object_Init(this->index, this->obj.id);
+                if (this->obj.id == OBJ_ITEM_LASERS && CoopBomb_Enabled() && Rand_ZeroOne() < 0.2f)
+                    this->bombUpgrade = 1;
                 Item_Move(this);
             }
             break;

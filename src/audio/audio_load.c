@@ -285,7 +285,7 @@ s32 AudioLoad_SyncLoadSample(Sample* sample, s32 fontId) {
         sample->medium = MEDIUM_RAM;
         sample->sampleAddr = sampleAddr;
     }
-    
+
 #ifdef AVOID_UB
     return 0;
 #endif
@@ -395,9 +395,16 @@ void AudioLoad_SyncInitSeqPlayerInternal(s32 playerIdx, s32 seqId, s32 arg2) {
     s32 fontId;
     s32 i;
 
-    //    seqId = AudioLoad_GetLoadTableIndex(SEQUENCE_TABLE, seqId);
-
+    if (playerIdx < 0 || playerIdx >= ARRAY_COUNT(gSeqPlayers)) {
+        GameEngine_LogAudioSequence(playerIdx, seqId, NULL);
+        return;
+    }
     AudioSeq_SequencePlayerDisable(&gSeqPlayers[playerIdx]);
+    if (gSequenceTable == NULL || seqId < 0 || seqId >= gSequenceTable->base.numEntries) {
+        GameEngine_LogAudioSequence(playerIdx, seqId, NULL);
+        return;
+    }
+    //    seqId = AudioLoad_GetLoadTableIndex(SEQUENCE_TABLE, seqId);
 
     index = BSWAP16(*((u16*) gSeqFontTable + seqId));
     numFonts = gSeqFontTable[index++];
@@ -409,6 +416,8 @@ void AudioLoad_SyncInitSeqPlayerInternal(s32 playerIdx, s32 seqId, s32 arg2) {
     }
 
     seqData = AudioLoad_SyncLoadSeq(seqId);
+    GameEngine_LogAudioSequence(playerIdx, seqId, seqData);
+    if (seqData == NULL) return; // Never publish an enabled interpreter with a null program.
 
     AudioSeq_ResetSequencePlayer(playerIdx);
 

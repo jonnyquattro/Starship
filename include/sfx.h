@@ -16,6 +16,7 @@ void Audio_KillSfxBySourceAndId(f32* sfxSource, u32 sfxId);
 void Audio_KillSfxByTokenAndId(u8 token, u32 sfxId);
 void Audio_KillSfxById(u32 sfxId);
 void Audio_StartPlayerNoise(u8 playerId);
+void Audio_KeepPlayerNoise(u8 playerId);
 void Audio_StopPlayerNoise(u8 playerId);
 void Audio_InitBombSfx(u8 playerId, u8 type);
 void Audio_PlayBombFlightSfx(u8 playerId, f32* sfxSource);

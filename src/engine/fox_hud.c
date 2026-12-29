@@ -1,4 +1,8 @@
+#include "port/network/CoopProgression.h"
 #include "sf64math.h"
+#include "port/network/CoopNetwork.h"
+#include "port/network/CoopCustomization.h"
+#include <stdio.h>
 #include "fox_hud.h"
 #include "prevent_bss_reordering.h"
 #include "port/interpolation/FrameInterpolation.h"
@@ -1085,6 +1089,7 @@ void HUD_LevelClearStatusScreen_Draw(void) {
                 D_801617C0[1] = gHitCount;
                 D_801617C0[2] = gTotalHits;
                 gTotalHits += gHitCount;
+                CoopProgress_MissionComplete(D_801617C0[5]);
                 D_801617C0[3] = gLifeCount[gPlayerNum];
                 gLifeCount[gPlayerNum] += ((D_801617C0[2] % 100) + gHitCount) / 100;
 
@@ -1450,7 +1455,7 @@ void HUD_PauseScreen_Update(void) {
 
     player = &gPlayer[gPlayerNum];
 
-    if ((gPlayState == PLAY_PAUSE) && (gLevelStartStatusScreenTimer == 0) && !gVersusMode) {
+    if ((gPlayState == PLAY_PAUSE) && (gLevelStartStatusScreenTimer == 0) && !gVersusMode && !CoopNetwork_IsClient()) {
         switch (sPauseScreenIwork[0]) {
             case 0:
                 sPauseScreenTimer[0] = 0;
@@ -1786,15 +1791,18 @@ void HUD_RadarMark_Missile_Draw(void) {
 
 f32 D_800D1E10 = 0.0f;
 
+// Human identities are separate from the native Fox/Falco/Slippy/Peppy marker types.
+enum { RADARMARK_COOP_P1 = 1000, RADARMARK_COOP_P2, RADARMARK_COOP_P3, RADARMARK_COOP_P4 };
 void HUD_RadarMark_Arwing_Draw(s32 colorIdx) {
     s32 arwingMarkColor[][4] = {
         { 177, 242, 12, 255 }, { 89, 121, 6, 128 }, { 90, 90, 255, 255 }, { 45, 45, 128, 128 },
         { 0, 179, 67, 255 },   { 0, 90, 34, 128 },  { 255, 30, 0, 255 },  { 128, 15, 0, 128 },
+        { 0, 255, 255, 255 }, { 0, 128, 128, 128 },
     };
     f32 var_fv1;
     f32 var_fv2;
 
-    if (gCamCount != 1) {
+    if (gVersusMode) {
         var_fv1 = 38.0f;
         var_fv2 = 38.0f;
     } else {
@@ -1875,13 +1883,26 @@ void HUD_RadarMark_Draw(s32 type) {
     s32 playernum;
 
     switch (type) {
+        case RADARMARK_COOP_P1:
+        case RADARMARK_COOP_P2:
+        case RADARMARK_COOP_P3:
+        case RADARMARK_COOP_P4: {
+            const int colors[4]={0,8,2,4};
+            arwingMarkColor=colors[type-RADARMARK_COOP_P1];
+            if (Play_GetHumanPlayerNumber(gPlayerNum) == type - RADARMARK_COOP_P1 + 1 && (gGameFrameCount & 2))
+                arwingMarkColor++;
+            CALL_CANCELLABLE_EVENT(DrawRadarMarkArwingEvent, arwingMarkColor) {
+                HUD_RadarMark_Arwing_Draw(arwingMarkColor);
+            }
+            break;
+        }
         case RADARMARK_FOX:
         case RADARMARK_FALCO:
         case RADARMARK_SLIPPY:
         case RADARMARK_PEPPY:
             playernum = arwingMarkColor = type;
 
-            if (gCamCount != 1) { // Multiplayer
+            if (gVersusMode) { // Versus player slots are not campaign teammate identities.
                 if (type == RADARMARK_FALCO) {
                     arwingMarkColor = 3;
                 }
@@ -1961,7 +1982,7 @@ void HUD_RadarWindow_Draw(f32 x, f32 y) {
     f32 xScale1;
     f32 yScale1;
 
-    if (gCamCount != 1) { // Versus mode
+    if (gVersusMode) { // Versus mode
         xPos = sVsRadarWindowXpos[gPlayerNum];
         yPos = sVsRadarWindowYpos[gPlayerNum];
         xScale = 1.21f;
@@ -1988,17 +2009,39 @@ void HUD_RadarMarks_Setup(void) {
     s32 i;
     Item* item;
 
-    for (i = 0; i < gCamCount; i++) {
+    if ((Play_GetPlayerCount() >= 2 && !gVersusMode) && gLevelMode == LEVELMODE_ALL_RANGE && !gVersusMode) {
+        // Radar is presentation; rebuild from replicated poses without running enemy AI.
+        memset(gRadarMarks, 0, sizeof(gRadarMarks));
+        for (i = 0; i < ARRAY_COUNT(gActors); i++) {
+            Actor* actor = &gActors[i];
+            if (actor->obj.status != OBJ_ACTIVE || actor->aiType == AI360_EVENT_HANDLER ||
+                (actor->obj.id != OBJ_ACTOR_ALLRANGE && actor->obj.id != OBJ_ACTOR_TEAM_BOSS)) continue;
+            RadarMark* mark = &gRadarMarks[i + 4];
+            mark->enabled = true;
+            mark->type = actor->aiType == AI360_MISSILE ? RADARMARK_MISSILE : actor->aiType;
+            if (gCurrentLevel == LEVEL_TRAINING) mark->type = RADARMARK_WOLF;
+            mark->pos = actor->obj.pos; mark->yRot = actor->rot_0F4.y + 180.0f;
+        }
+        for (i = 0; i < ARRAY_COUNT(gBosses); i++) if (gBosses[i].obj.status == OBJ_ACTIVE) {
+            RadarMark* mark = &gRadarMarks[64];
+            mark->enabled = true; mark->type = RADARMARK_BOSS; mark->pos = gBosses[i].obj.pos;
+            break;
+        }
+    }
+
+    bool coopRadar = (Play_GetPlayerCount() >= 2 && !gVersusMode) && gLevelMode == LEVELMODE_ALL_RANGE && !gVersusMode;
+    for (i = 0; i < (coopRadar ? Play_GetPlayerCount() : gCamCount); i++) {
+        if (coopRadar && !Play_IsPlayerFlying(i)) continue;
         if (gPlayer[i].state == PLAYERSTATE_NEXT) {
             continue;
         }
         gRadarMarks[i].enabled = true;
-        gRadarMarks[i].type = i;
+        gRadarMarks[i].type = coopRadar ? RADARMARK_COOP_P1 + Play_GetHumanPlayerNumber(i) - 1 : i;
         gRadarMarks[i].yRot = gPlayer[i].yRot_114 + gPlayer[i].rot.y;
         gRadarMarks[i].pos.z = gPlayer[i].trueZpos;
         gRadarMarks[i].pos.x = gPlayer[i].pos.x;
 
-        if (gPlayerNum == i) {
+        if (coopRadar || gPlayerNum == i) {
             continue;
         }
 
@@ -2196,6 +2239,22 @@ s32 HUD_RadarMarks_Update(void) {
     Matrix_Push(&gGfxMatrix);
     Matrix_Translate(gGfxMatrix, x1 + gHudOffsetPers, y1, z1, MTXF_APPLY);
 
+    if (gCurrentLevel == LEVEL_SECTOR_Z &&
+        (gPlayer[0].state == PLAYERSTATE_ACTIVE || gPlayer[0].state == PLAYERSTATE_U_TURN)) {
+        bool missilesAlive = false;
+        for (int missile = 0; missile < ARRAY_COUNT(gActors); missile++) {
+            if (gActors[missile].obj.status != OBJ_FREE &&
+                gActors[missile].obj.id == OBJ_ACTOR_ALLRANGE &&
+                gActors[missile].aiType == AI360_MISSILE) missilesAlive = true;
+        }
+        if (!missilesAlive) {
+            gRadarMissileAlarmTimer = 0;
+            Audio_KillSfxById(NA_SE_MISSILE_ALARM);
+        }
+        // Remote AI does not arm the radar timer; keep presentation tied to live missiles.
+        else if (CoopNetwork_IsClient() && gRadarMissileAlarmTimer == 0) gRadarMissileAlarmTimer = 2;
+        Audio_KillSfxById(NA_SE_DEMO_SIREN);
+    }
     if ((gCurrentLevel == LEVEL_SECTOR_Z) && (gRadarMissileAlarmTimer != 0)) {
         Matrix_Push(&gGfxMatrix);
         HUD_RadarMissileAlarm_Draw();
@@ -2437,7 +2496,9 @@ void HUD_PlayerShieldGauge_Update(void) {
             D_800D1EB4 = D_800D1EB8 = D_800D1EBC = 255;
             if (D_801617B0 > 0) {
                 if (--D_801617B0 == 0) {
-                    gPlayer[0].heal += 128;
+                    if (Play_GetPlayerCount() < 2) {
+                        gPlayer[0].heal += 128;
+                    }
                 }
             }
 
@@ -3017,7 +3078,17 @@ void HUD_VS_ShieldGauge_Draw(void) {
     f32 D_800D20E8[] = { 60.0f, 220.0f, 60.0f, 220.0f };
     f32 D_800D20F8[] = { 78.0f, 78.0f, 198.0f, 198.0f };
 
-    Math_SmoothStepToF(&D_800D19E0[gPlayerNum], gPlayer[gPlayerNum].shields * (1.0f / 255.0f), 0.3f, 10.0f, 0.01f);
+    if ((Play_GetPlayerCount() >= 2 && !gVersusMode)) {
+        D_800D20E8[gPlayerNum] = 24.0f;
+        D_800D20F8[gPlayerNum] = -8.0f;
+        if ((Play_GetCameraCount() == 2) && !CoopNetwork_IsPlaying()) {
+            D_800D20F8[gPlayerNum] += gPlayerNum * SCREEN_HEIGHT / 2;
+        }
+    }
+
+    f32 maxShields = ((Play_GetPlayerCount() >= 2 && !gVersusMode)) ? Play_GetMaxShieldsForPlayer(gPlayerNum) : 255.0f;
+    Math_SmoothStepToF(&D_800D19E0[gPlayerNum], MIN(gPlayer[gPlayerNum].shields / maxShields, 1.0f),
+                     0.3f, 10.0f, 0.01f);
     RCP_SetupDL(&gMasterDisp, SETUPDL_78_OPTIONAL);
     gDPSetPrimColor(gMasterDisp++, 0, 0, 255, 255, 255, 255);
 
@@ -3073,6 +3144,11 @@ void HUD_BoostGauge_Draw(f32 xPos, f32 yPos) {
         xPos = OTRGetDimensionFromRightEdgeOverride(xPos);
         boostGaugeXpos[playerNum] = xPos;
         boostGaugeYpos[playerNum] = yPos;
+        if ((Play_GetPlayerCount() >= 2 && !gVersusMode)) {
+            playerNum = gPlayerNum;
+            boostGaugeXpos[playerNum] = xPos;
+            boostGaugeYpos[playerNum] = yPos;
+        }
     }
 
     temp_fs0 = gPlayer[gPlayerNum].boostMeter * (1.0f / 90.0f);
@@ -3690,6 +3766,94 @@ void HUD_SinglePlayer(void) {
             Training_RingPassCount_Draw();
         }
     }
+}
+
+static Vec3f sCoopPartnerView[4][4];
+static s32 sCoopPartnerViewFrame[4][4];
+
+void HUD_SetCoopPartnerView(s32 view, s32 partner, Vec3f* position) {
+    if (view < 0 || view >= 4 || partner<0 || partner>=4) return;
+    sCoopPartnerView[view][partner] = *position;
+    sCoopPartnerViewFrame[view][partner] = gGameFrameCount;
+}
+
+static void HUD_DrawCoopPartnerMarkerFor(int partner) {
+    s32 view = gPlayerNum;
+    if (view < 0 || view >= 4 || Play_GetPlayerCount() < 2 ||
+        sCoopPartnerViewFrame[view][partner] != gGameFrameCount) return;
+    if (!Play_IsPlayerFlying(partner) || !gPlayer[partner].draw) return;
+    Vec3f position = sCoopPartnerView[view][partner];
+    if (!isfinite(position.x) || !isfinite(position.y) || !isfinite(position.z) ||
+        position.z >= -gProjectNear || position.z < -gProjectFar) return;
+
+    bool split = Play_GetCameraCount() == 2 && !CoopNetwork_IsPlaying();
+    f32 height = split ? SCREEN_HEIGHT / 2.0f : SCREEN_HEIGHT;
+    f32 top = split ? view * height : 0.0f;
+    f32 focal = (height / 2.0f) / tanf(gFovY * M_DTOR / 2.0f);
+    f32 x = SCREEN_WIDTH / 2.0f + position.x * focal / -position.z;
+    f32 y = top + height / 2.0f - position.y * focal / -position.z;
+    if (!isfinite(x) || !isfinite(y) ||
+        x < OTRGetRectDimensionFromLeftEdge(0) + 22 ||
+        x > OTRGetRectDimensionFromRightEdge(SCREEN_WIDTH) - 22 ||
+        y < top + 24 || y > top + height - 24) return;
+
+    s32 human = Play_GetHumanPlayerNumber(partner);
+    u8 red = human == 1 ? 96 : 255;
+    u8 green = human == 1 ? 216 : 208;
+    u8 blue = human == 1 ? 255 : 96;
+    f32 health = CLAMP(gPlayer[partner].shields / (f32) Play_GetMaxShieldsForPlayer(partner), 0.0f, 1.0f);
+    Graphics_FillRectangle(&gMasterDisp, x - 18, y - 12, x + 18, y + 2, 0, 0, 0, 160);
+    Graphics_FillRectangle(&gMasterDisp, x - 15, y - 1, x + 15, y + 1, 48, 48, 48, 240);
+    if (health > 0.0f) {
+        Graphics_FillRectangle(&gMasterDisp, x - 15, y - 1, x - 15 + 30 * health, y + 1,
+                               health < 0.25f ? 255 : 96, health < 0.25f ? 80 : 224, 96, 255);
+    }
+    Graphics_FillRectangle(&gMasterDisp, x - 3, y + 4, x + 3, y + 4, red, green, blue, 255);
+    Graphics_FillRectangle(&gMasterDisp, x - 1, y + 5, x + 1, y + 6, red, green, blue, 255);
+    char label[24];
+    snprintf(label, sizeof(label), "P%d R%d", human, Play_GetGoldRingCount(partner));
+    RCP_SetupDL(&gMasterDisp, SETUPDL_78_OPTIONAL);
+    gDPSetPrimColor(gMasterDisp++, 0, 0, red, green, blue, 255);
+    Graphics_DisplaySmallText(x - 15, y - 10, 0.5f, 0.5f, label);
+}
+
+static void HUD_DrawCoopPartnerMarker(void) { for(int partner=0;partner<Play_GetPlayerCount();partner++)if(partner!=gPlayerNum)HUD_DrawCoopPartnerMarkerFor(partner); }
+
+void HUD_Coop(void) {
+    s32 savedPlayerNum = gPlayerNum;
+    for (gPlayerNum = 0; gPlayerNum < Play_GetCameraCount(); gPlayerNum++) {
+        Gfx* viewStart = gMasterDisp;
+        f32 yOffset = ((Play_GetCameraCount() == 2) && !CoopNetwork_IsPlaying()) ? gPlayerNum * SCREEN_HEIGHT / 2 : 0.0f;
+        char ringsText[24];
+        char laserText[16];
+        char bombsText[24];
+        RCP_SetupDL(&gMasterDisp, SETUPDL_78_OPTIONAL);
+        gDPSetPrimColor(gMasterDisp++, 0, 0, 255, 255, 255, 255);
+        Graphics_DisplayHUDNumber(8.0f, yOffset + 2.0f, Play_GetHumanPlayerNumber(gPlayerNum));
+        HUD_VS_ShieldGauge_Draw();
+        HUD_BoostGauge_Draw(246.0f, yOffset);
+        RCP_SetupDL(&gMasterDisp, SETUPDL_78_OPTIONAL);
+        gDPSetPrimColor(gMasterDisp++, 0, 0, 255, 255, 255, 255);
+        snprintf(bombsText, sizeof(bombsText), "BOMBS L%d x%d", gCoopBombTier[gPlayerNum] + 1, gBombCount[gPlayerNum]);
+        if(CoopNetwork_IsPlaying() && CoopGame_SecondaryWeapon(gPlayerNum)>0)
+            snprintf(bombsText,sizeof(bombsText),"%s x%d",CoopGame_SecondaryWeaponName(gPlayerNum),gBombCount[gPlayerNum]);
+        Graphics_DisplaySmallText(196.0f, yOffset + 4.0f, 0.5f, 0.5f, bombsText);
+        snprintf(ringsText, sizeof(ringsText), "RINGS %d", Play_GetGoldRingCount(gPlayerNum));
+        snprintf(laserText, sizeof(laserText), "LASER %d", gLaserStrength[gPlayerNum] + 1);
+        Graphics_DisplaySmallText(106.0f, yOffset + 4.0f, 0.6f, 0.6f, ringsText);
+        Graphics_DisplaySmallText(154.0f, yOffset + 4.0f, 0.6f, 0.6f, laserText);
+        HUD_DrawCoopPartnerMarker();
+        // Tick both gauges identically, but submit only this machine's HUD.
+        if (CoopNetwork_IsPlaying() && (gPlayerNum != CoopNetwork_LocalView())) gMasterDisp = viewStart;
+    }
+    gPlayerNum = savedPlayerNum;
+    if (CoopNetwork_IsPlaying() && gPlayState != PLAY_PAUSE && gLevelMode == LEVELMODE_ALL_RANGE) {
+        gPlayerNum = CoopNetwork_LocalView();
+        CALL_CANCELLABLE_EVENT(DrawRadarHUDEvent) { HUD_Radar(); }
+        gPlayerNum = savedPlayerNum;
+    }
+    HUD_PauseScreen_Update();
+    gDPSetTextureFilter(gMasterDisp++, G_TF_BILERP);
 }
 
 void HUD_Draw(void) {
@@ -5421,6 +5585,7 @@ void Aquas_CsLevelStart(Player* player) {
             }
 
             if (player->csTimer <= 900) {
+                if (Radio_DeferSceneHandoff(0)) return;
                 gLevelStartStatusScreenTimer = 50;
 
                 player->state = PLAYERSTATE_ACTIVE;
@@ -6025,6 +6190,7 @@ void Aquas_CsLevelComplete(Player* player) {
                 gFillScreenAlphaStep = 16;
 
                 if (gFillScreenAlpha == 255) {
+                    if (Radio_DeferSceneHandoff(1)) return;
                     gLeveLClearStatus[LEVEL_AQUAS] = Play_CheckMedalStatus(150) + 1;
                     player->state = PLAYERSTATE_NEXT;
                     player->csTimer = 0;
@@ -6090,6 +6256,7 @@ void Aquas_CsLevelComplete(Player* player) {
 
         case 1000:
             gShowLevelClearStatusScreen = true;
+            Radio_QueueScenePlayerMessage(1);
             break;
 
         case 1200:
@@ -6247,6 +6414,7 @@ void Venom1_LevelStart2(Player* player) {
             gCsCamAtZ = player->pos.z;
 
             if (gCsFrameCount == 300) {
+                if (Radio_DeferSceneHandoff(0)) return;
                 gPathTexScroll = 0;
                 gLevelStartStatusScreenTimer = 50;
                 player->state = PLAYERSTATE_ACTIVE;

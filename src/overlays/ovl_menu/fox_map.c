@@ -1,3 +1,4 @@
+#include "port/network/CoopNetwork.h"
 /*
  * File: fox_map.c
  * System: Map
@@ -1890,7 +1891,7 @@ void Map_Update(void) {
     }
     gGameFrameCount++;
 
-    if (CVarGetInteger("gLevelSelector", 0)) {
+    if (CoopNetwork_GameSetting("gLevelSelector", 0)) {
         Map_LevelSelect();
     }
 }
@@ -1902,6 +1903,10 @@ void Map_Draw(void) {
     Matrix_Push(&gGfxMatrix);
     Matrix_LookAt(gGfxMatrix, sMapCamEyeX, sMapCamEyeY, sMapCamEyeZ, sMapCamAtX, sMapCamAtY, sMapCamAtZ, sMapCamUpX,
                   sMapCamUpY, sMapCamUpZ, MTXF_APPLY);
+#ifdef STARSHIP_RTX_PREVIEW
+    Matrix_SetGfxMtx(&gMasterDisp);
+    gDPNoOpTag(gMasterDisp++, GFX_OBSERVER_CAMERA);
+#endif
     Matrix_Translate(gGfxMatrix, D_menu_801CEA58, D_menu_801CEA5C, D_menu_801CEA60, MTXF_APPLY);
     Matrix_SetGfxMtx(&gMasterDisp);
 
@@ -4113,7 +4118,7 @@ bool Map_LevelPlayedStatus_Check(PlanetId planet) {
             break;
     }
 
-    if (CVarGetInteger("gLevelSelector", 0) && gMissionNumber == 6) {
+    if (CoopNetwork_GameSetting("gLevelSelector", 0) && gMissionNumber == 6) {
         return false;
     }
 
@@ -5525,7 +5530,7 @@ void Map_801A9A8C(void) {
     RCP_SetupDL(&gMasterDisp, SETUPDL_83_OPTIONAL);
     gDPSetPrimColor(gMasterDisp++, 0, 0, 255, 255, 255, 255);
 
-    if (CVarGetInteger("gLevelSelector", 0) && gMissionNumber == 6) {
+    if (CoopNetwork_GameSetting("gLevelSelector", 0) && gMissionNumber == 6) {
         return;
     }
 
@@ -6104,7 +6109,7 @@ void Map_BriefingRadio_Update(void) {
     if ((D_menu_801CF018 > 0) && (D_menu_801CF018 != 100)) {
         Map_BriefingRadio_Draw(gCurrentRadioPortrait);
         Map_BriefingRadio_Draw(D_menu_801AF420[!D_menu_801CD940]);
-        if (CVarGetInteger("gLevelSelector", 0) && (gMissionNumber == 6)) {
+        if (CoopNetwork_GameSetting("gLevelSelector", 0) && (gMissionNumber == 6)) {
             return;
         }
         func_radio_800BB388();
@@ -6748,7 +6753,7 @@ void Map_Idle_Update(void) {
     movingCamera = false;
 
     if (gControllerPress[gMainController].button & A_BUTTON) {
-        if (CVarGetInteger("gLevelSelector", 0) == 1) {
+        if (CoopNetwork_GameSetting("gLevelSelector", 0) == 1) {
             goto loadLevel;
         }
         if ((gLastGameState == GSTATE_PLAY) && (sPrevMissionStatus != MISSION_COMPLETE) && !D_menu_801CEFD0) {

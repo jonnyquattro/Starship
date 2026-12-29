@@ -70,11 +70,11 @@ void Turret_GreatFoxLaser(Player* player, f32 xOffset) {
 void Turret_Shoot(Player* player) {
     s32 i;
 
-    if (gControllerPress[player->num].button & A_BUTTON) {
+    if (gControllerPress[Play_GetControllerForPlayer(player->num)].button & A_BUTTON) {
         player->shotTimer = 0;
     }
     // Fires two great fox lasers. Offsets match up with the possible guns in Draw.
-    if (gControllerHold[player->num].button & A_BUTTON) {
+    if (gControllerHold[Play_GetControllerForPlayer(player->num)].button & A_BUTTON) {
         if (player->shotTimer == 0) {
             Turret_GreatFoxLaser(player, -100.0f);
             Turret_GreatFoxLaser(player, 100.0f);
@@ -92,7 +92,7 @@ void Turret_Shoot(Player* player) {
     }
 
     // Fires the lock on attack? The code is missing if so
-    if (gControllerPress[player->num].button & R_TRIG) {
+    if (gControllerPress[Play_GetControllerForPlayer(player->num)].button & R_TRIG) {
         player->turretLockOnCount = 0;
     }
 
@@ -119,7 +119,7 @@ void Turret_Shoot(Player* player) {
         }
     }
 
-    if (gControllerHold[player->num].button & R_TRIG) {
+    if (gControllerHold[Play_GetControllerForPlayer(player->num)].button & R_TRIG) {
         player->turretLockOnCount++;
         if (player->turretLockOnCount > ARRAY_COUNT(gActors)) {
             player->turretLockOnCount = ARRAY_COUNT(gActors);
@@ -158,29 +158,34 @@ void Turret_Update(Player* player) {
     }
 
     // The control stick may have moved a targeting cursor
-    sp2C = (f32) gControllerPress[player->num].stick_x;
-    sp28 = -(f32) gControllerPress[player->num].stick_y;
+    sp2C = (f32) gControllerPress[Play_GetControllerForPlayer(player->num)].stick_x;
+    sp28 = -(f32) gControllerPress[Play_GetControllerForPlayer(player->num)].stick_y;
     Math_SmoothStepToF(&player->rot.y, -sp2C * 0.35000002f, 0.5f, 2.0f, 0.00001f);
     Math_SmoothStepToF(&player->rot.x, -sp28 * 0.3f, 0.5f, 2.0f, 0.00001f);
     player->trueZpos = player->pos.z;
     player->zPathVel = -gActors[player->turretActor].vel.z;
     player->zPath += player->zPathVel;
 
-    gPathVelZ = player->zPathVel;
-    gPathProgress = player->zPath;
+    if (((Play_GetPlayerCount() >= 2 && !gVersusMode)) && (player->num > 0)) {
+        player->zPath = gPlayer[0].zPath;
+        player->zPathVel = gPlayer[0].zPathVel;
+    } else {
+        gPathVelZ = player->zPathVel;
+        gPathProgress = player->zPath;
+    }
 
     // These appear to move the camera around unless locked in place with Z
-    if (!(gControllerHold[player->num].button & Z_TRIG) && (sqrtf(SQ(sp2C) + SQ(sp28)) > 55.0f)) {
-        if ((gControllerHold[player->num].button & R_CBUTTONS) || (sp2C > 40.0f)) {
+    if (!(gControllerHold[Play_GetControllerForPlayer(player->num)].button & Z_TRIG) && (sqrtf(SQ(sp2C) + SQ(sp28)) > 55.0f)) {
+        if ((gControllerHold[Play_GetControllerForPlayer(player->num)].button & R_CBUTTONS) || (sp2C > 40.0f)) {
             player->unk_008 += 2.0f;
         }
-        if ((gControllerHold[player->num].button & L_CBUTTONS) || (sp2C < -40.0f)) {
+        if ((gControllerHold[Play_GetControllerForPlayer(player->num)].button & L_CBUTTONS) || (sp2C < -40.0f)) {
             player->unk_008 -= 2.0f;
         }
-        if ((gControllerHold[player->num].button & U_CBUTTONS) || (sp28 < -40.0f)) {
+        if ((gControllerHold[Play_GetControllerForPlayer(player->num)].button & U_CBUTTONS) || (sp28 < -40.0f)) {
             player->unk_00C -= 2.0f;
         }
-        if ((gControllerHold[player->num].button & D_CBUTTONS) || (sp28 > 40.0f)) {
+        if ((gControllerHold[Play_GetControllerForPlayer(player->num)].button & D_CBUTTONS) || (sp28 > 40.0f)) {
             player->unk_00C += 2.0f;
         }
     }
@@ -212,7 +217,7 @@ void Turret_Update(Player* player) {
     }
 
     // the B button recenters the view straight ahead
-    if (gControllerPress[player->num].button & B_BUTTON) {
+    if (gControllerPress[Play_GetControllerForPlayer(player->num)].button & B_BUTTON) {
         player->unk_008 = player->unk_00C = 0.0f;
     }
     Math_SmoothStepToF(&player->unk_180, -player->unk_008, 0.5f, 3.0f, 0.00001f);
@@ -248,10 +253,10 @@ void Turret_Draw(Player* player) {
     static f32 D_i6_801A6B80 = -100.0f;
 
     // Probably a Y-offset adjustment, for debug?
-    if (gControllerHold[player->num].button & U_JPAD) {
+    if (gControllerHold[Play_GetControllerForPlayer(player->num)].button & U_JPAD) {
         D_i6_801A6B80 += 10.0f;
     }
-    if (gControllerHold[player->num].button & D_JPAD) {
+    if (gControllerHold[Play_GetControllerForPlayer(player->num)].button & D_JPAD) {
         D_i6_801A6B80 -= 10.0f;
     }
 

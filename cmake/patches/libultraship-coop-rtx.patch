@@ -1,0 +1,840 @@
+diff --git a/src/controller/controldevice/controller/mapping/sdl/SDLAxisDirectionToAnyMapping.h b/src/controller/controldevice/controller/mapping/sdl/SDLAxisDirectionToAnyMapping.h
+index 3ff4e3d3..813ecfb4 100644
+--- a/src/controller/controldevice/controller/mapping/sdl/SDLAxisDirectionToAnyMapping.h
++++ b/src/controller/controldevice/controller/mapping/sdl/SDLAxisDirectionToAnyMapping.h
+@@ -10,6 +10,7 @@ class SDLAxisDirectionToAnyMapping : virtual public ControllerInputMapping {
+     virtual ~SDLAxisDirectionToAnyMapping();
+     std::string GetPhysicalInputName() override;
+     std::string GetPhysicalDeviceName() override;
++    SDL_GameControllerAxis GetControllerAxis() const { return mControllerAxis; }
+     bool AxisIsTrigger();
+     bool AxisIsStick();
+ 
+diff --git a/src/graphic/Fast3D/GeometryObserver.h b/src/graphic/Fast3D/GeometryObserver.h
+new file mode 100644
+index 00000000..2d653f42
+--- /dev/null
++++ b/src/graphic/Fast3D/GeometryObserver.h
+@@ -0,0 +1,50 @@
++#pragma once
++#include <cstdint>
++namespace Fast {
++struct GeometryTexture {
++    uint64_t revision = 0;
++    const uint8_t* pixels = nullptr;
++    uint32_t width = 0, height = 0;
++    const char* resourceName = nullptr;
++    uint8_t wrapS = 0, wrapT = 0;
++    bool linear = true;
++    bool opaque = true;
++    uint64_t contentHash = 0;
++};
++struct GeometryMaterial {
++    GeometryTexture texture;
++    bool alphaTest = false, translucent = false;
++    bool textureAlpha = false;
++    bool sky = false, ground = false, overlay = false, screen = false, metal = false, sprite = false, glass = false;
++    bool colorLerp = false;
++    bool unlitSprite = false, sun = false;
++    // Sun/glare is drawn with the native orthographic effect projection.
++    float sunNdc[3][2] = {}, sunCenterNdc[2] = {};
++    uint8_t colorPrim[3] = {}, colorEnv[3] = {};
++    uint16_t effectIndex = 0xffff; // Native effect slot, independent of illumination.
++    uint8_t emission = 0;
++    uint32_t emissionEvent = 0;
++    float lightPosition[3] = {};
++    float lightUp[3] = {}; // Emitter local +Y, used for native searchlight cones.
++    float lightDirection[3] = {}; // Emitter local +Z in the same view space.
++    uint8_t lightColor[3] = {};
++    uint8_t fogColor[3] = {};
++    bool fog = false;
++    float fogNear = 0, fogFar = 0;
++    // Original RSP fog factor, independent of material opacity.
++    uint8_t fogFactors[3] = {};
++};
++// Optional consumer of perspective geometry before projection. Raster rendering
++// remains the owner of its original drawing commands and resources.
++class GeometryObserver {
++public:
++    virtual ~GeometryObserver() = default;
++    virtual void BeginFrame() = 0;
++    virtual bool IsCapturing() const = 0;
++    virtual void Triangle(const float positions[3][3], const uint8_t colors[3][4],
++                          const float uv[3][2], const GeometryMaterial& material, float fovY) = 0;
++    virtual void Camera(const float view[4][4]) = 0;
++    virtual void Burst(const float position[3], uint32_t source, float size) = 0;
++    virtual void EndFrame() = 0;
++};
++}
+diff --git a/src/graphic/Fast3D/backends/gfx_direct3d11.cpp b/src/graphic/Fast3D/backends/gfx_direct3d11.cpp
+index 806a858e..74d406f6 100644
+--- a/src/graphic/Fast3D/backends/gfx_direct3d11.cpp
++++ b/src/graphic/Fast3D/backends/gfx_direct3d11.cpp
+@@ -936,6 +936,51 @@ void GfxRenderingAPIDX11::CopyFramebuffer(int fb_dst_id, int fb_src_id, int srcX
+     }
+ }
+ 
++bool GfxRenderingAPIDX11::ReadFramebufferRGBA(int fbId, std::vector<uint8_t>& pixels, uint32_t& width, uint32_t& height) {
++    if (fbId < 0 || size_t(fbId) >= mFrameBuffers.size()) return false;
++    auto* source = mTextures[mFrameBuffers[fbId].texture_id].texture.Get();
++    if (!source) return false;
++    D3D11_TEXTURE2D_DESC desc; source->GetDesc(&desc);
++    const bool bgra = desc.Format == DXGI_FORMAT_B8G8R8A8_UNORM || desc.Format == DXGI_FORMAT_B8G8R8A8_UNORM_SRGB;
++    if (!bgra && desc.Format != DXGI_FORMAT_R8G8B8A8_UNORM && desc.Format != DXGI_FORMAT_R8G8B8A8_UNORM_SRGB) return false;
++    width = desc.Width; height = desc.Height;
++    const uint64_t byteCount = uint64_t(width) * height * 4;
++    if (!width || !height || byteCount > pixels.max_size()) return false;
++    pixels.resize(size_t(byteCount));
++    auto matches = [&](ID3D11Texture2D* texture) {
++        if (!texture) return false;
++        D3D11_TEXTURE2D_DESC existing; texture->GetDesc(&existing);
++        return existing.Width == width && existing.Height == height && existing.Format == desc.Format;
++    };
++    if (desc.SampleDesc.Count > 1) {
++        if (!matches(mNativeFrameResolved.Get())) {
++            mNativeFrameResolved.Reset();
++            auto resolved = desc; resolved.SampleDesc = {1, 0}; resolved.Usage = D3D11_USAGE_DEFAULT;
++            resolved.BindFlags = resolved.CPUAccessFlags = resolved.MiscFlags = 0;
++            ThrowIfFailed(mDevice->CreateTexture2D(&resolved, nullptr, mNativeFrameResolved.GetAddressOf()));
++        }
++        mContext->ResolveSubresource(mNativeFrameResolved.Get(), 0, source, 0, desc.Format);
++        source = mNativeFrameResolved.Get();
++    }
++    if (!matches(mNativeFrameReadback.Get())) {
++        mNativeFrameReadback.Reset();
++        auto staging = desc; staging.SampleDesc = {1, 0}; staging.Usage = D3D11_USAGE_STAGING;
++        staging.CPUAccessFlags = D3D11_CPU_ACCESS_READ; staging.BindFlags = staging.MiscFlags = 0;
++        ThrowIfFailed(mDevice->CreateTexture2D(&staging, nullptr, mNativeFrameReadback.GetAddressOf()));
++    }
++    mContext->CopyResource(mNativeFrameReadback.Get(), source);
++    D3D11_MAPPED_SUBRESOURCE mapped = {};
++    ThrowIfFailed(mContext->Map(mNativeFrameReadback.Get(), 0, D3D11_MAP_READ, 0, &mapped));
++    for (uint32_t y = 0; y < height; ++y)
++        memcpy(pixels.data() + size_t(y) * width * 4, static_cast<const uint8_t*>(mapped.pData) + size_t(y) * mapped.RowPitch, size_t(width) * 4);
++    mContext->Unmap(mNativeFrameReadback.Get(), 0);
++    for (size_t i = 0; i < pixels.size(); i += 4) {
++        if (bgra) std::swap(pixels[i], pixels[i + 2]);
++        pixels[i + 3] = 255; // This is a completed opaque color frame, not a translucent material.
++    }
++    return true;
++}
++
+ void GfxRenderingAPIDX11::ReadFramebufferToCPU(int fb_id, uint32_t width, uint32_t height, uint16_t* rgba16_buf) {
+     if (fb_id >= (int)mFrameBuffers.size()) {
+         return;
+diff --git a/src/graphic/Fast3D/backends/gfx_direct3d_common.h b/src/graphic/Fast3D/backends/gfx_direct3d_common.h
+index bfe5f960..45a4c958 100644
+--- a/src/graphic/Fast3D/backends/gfx_direct3d_common.h
++++ b/src/graphic/Fast3D/backends/gfx_direct3d_common.h
+@@ -101,6 +101,7 @@ class GfxRenderingAPIDX11 final : public GfxRenderingAPI {
+                          int dstX1, int dstY1) override;
+     void ClearFramebuffer(bool color, bool depth) override;
+     void ReadFramebufferToCPU(int fbId, uint32_t width, uint32_t height, uint16_t* rgba16Buf) override;
++    bool ReadFramebufferRGBA(int fbId, std::vector<uint8_t>& pixels, uint32_t& width, uint32_t& height) override;
+     void ResolveMSAAColorBuffer(int fbIdTarger, int fbIdSrc) override;
+     std::unordered_map<std::pair<float, float>, uint16_t, hash_pair_ff>
+     GetPixelDepth(int fb_id, const std::set<std::pair<float, float>>& coordinates) override;
+@@ -122,6 +123,8 @@ class GfxRenderingAPIDX11 final : public GfxRenderingAPI {
+     void CreateDepthStencilObjects(uint32_t width, uint32_t height, uint32_t msaa_count, ID3D11DepthStencilView** view,
+                                    ID3D11ShaderResourceView** srv);
+ 
++    Microsoft::WRL::ComPtr<ID3D11Texture2D> mNativeFrameReadback;
++    Microsoft::WRL::ComPtr<ID3D11Texture2D> mNativeFrameResolved;
+     HMODULE mDX11Module;
+ 
+     HMODULE mCompilerModule;
+diff --git a/src/graphic/Fast3D/backends/gfx_rendering_api.h b/src/graphic/Fast3D/backends/gfx_rendering_api.h
+index d95bcc0d..12fb6178 100644
+--- a/src/graphic/Fast3D/backends/gfx_rendering_api.h
++++ b/src/graphic/Fast3D/backends/gfx_rendering_api.h
+@@ -4,6 +4,7 @@
+ 
+ #include <unordered_map>
+ #include <set>
++#include <vector>
+ #include "imconfig.h"
+ 
+ namespace Fast {
+@@ -62,6 +63,8 @@ class GfxRenderingAPI {
+                                  int dstY0, int dstX1, int dstY1) = 0;
+     virtual void ClearFramebuffer(bool color, bool depth) = 0;
+     virtual void ReadFramebufferToCPU(int fbId, uint32_t width, uint32_t height, uint16_t* rgba16Buf) = 0;
++    // Optional exact-color readback for presentation compatibility; unsupported backends return false.
++    virtual bool ReadFramebufferRGBA(int fbId, std::vector<uint8_t>& pixels, uint32_t& width, uint32_t& height) { return false; }
+     virtual void ResolveMSAAColorBuffer(int fbIdTarger, int fbIdSrc) = 0;
+     virtual std::unordered_map<std::pair<float, float>, uint16_t, hash_pair_ff>
+     GetPixelDepth(int fb_id, const std::set<std::pair<float, float>>& coordinates) = 0;
+diff --git a/src/graphic/Fast3D/interpreter.cpp b/src/graphic/Fast3D/interpreter.cpp
+index 607909ec..7c665154 100644
+--- a/src/graphic/Fast3D/interpreter.cpp
++++ b/src/graphic/Fast3D/interpreter.cpp
+@@ -404,6 +404,7 @@ ColorCombiner* Interpreter::LookupOrCreateColorCombiner(const ColorCombinerKey&
+ }
+ 
+ void Interpreter::TextureCacheClear() {
++    mPreviewUploadTarget = nullptr;
+     for (const auto& entry : mTextureCache.map) {
+         mTextureCache.free_texture_ids.push_back(entry.second.texture_id);
+     }
+@@ -416,11 +417,12 @@ bool Interpreter::TextureCacheLookup(int i, const TextureCacheKey& key) {
+     TextureCacheNode** n = &mRenderingState.mTextures[i];
+ 
+     if (it != mTextureCache.map.end()) {
++        mPreviewUploadTarget = &it->second;
+         mRapi->SelectTexture(i, it->second.texture_id);
+         *n = &*it;
+         mTextureCache.lru.splice(mTextureCache.lru.end(), mTextureCache.lru,
+                                  it->second.lru_location); // move to back
+-        return true;
++        return !(mGeometryObserver && mGeometryObserver->IsCapturing() && it->second.previewPixels.empty());
+     }
+ 
+     if (mTextureCache.map.size() >= TEXTURE_CACHE_MAX_SIZE) {
+@@ -442,6 +444,7 @@ bool Interpreter::TextureCacheLookup(int i, const TextureCacheKey& key) {
+     it = mTextureCache.map.insert(std::make_pair(key, TextureCacheValue())).first;
+     TextureCacheNode* node = &*it;
+     node->second.texture_id = texture_id;
++    mPreviewUploadTarget = &node->second;
+     node->second.lru_location = mTextureCache.lru.insert(mTextureCache.lru.end(), { it });
+ 
+     mRapi->SelectTexture(i, texture_id);
+@@ -450,6 +453,28 @@ bool Interpreter::TextureCacheLookup(int i, const TextureCacheKey& key) {
+     return false;
+ }
+ 
++void Interpreter::UploadDecodedTexture(const uint8_t* pixels, uint32_t width, uint32_t height) {
++    mRapi->UploadTexture(pixels, width, height);
++    if (mGeometryObserver && mGeometryObserver->IsCapturing() && mPreviewUploadTarget && pixels && width && height) {
++        const size_t pixelCount = size_t(width) * height;
++        if (pixelCount > SIZE_MAX / 4) return;
++        mPreviewUploadTarget->previewPixels.assign(pixels, pixels + pixelCount * 4);
++        mPreviewUploadTarget->previewWidth = width;
++        mPreviewUploadTarget->previewHeight = height;
++        mPreviewUploadTarget->previewRevision = ++mPreviewTextureRevision;
++        // Identity follows decoded pixels, rather than a new upload event for every glyph.
++        uint64_t hash = 14695981039346656037ull;
++        for (size_t byte = 0; byte < pixelCount * 4; ++byte) {
++            hash ^= pixels[byte]; hash *= 1099511628211ull;
++        }
++        mPreviewUploadTarget->previewContentHash = hash;
++        mPreviewUploadTarget->previewOpaque = true;
++        for (size_t pixel = 0; pixel < pixelCount; ++pixel) {
++            if (pixels[pixel * 4 + 3] != 255) {mPreviewUploadTarget->previewOpaque = false; break;}
++        }
++    }
++}
++
+ std::string Interpreter::GetBaseTexturePath(const std::string& path) {
+     if (path.starts_with(Ship::IResource::gAltAssetPrefix)) {
+         return path.substr(Ship::IResource::gAltAssetPrefix.length());
+@@ -517,7 +542,7 @@ void Interpreter::ImportTextureRgba16(int tile, bool importReplacement) {
+         }
+     }
+ 
+-    mRapi->UploadTexture(mTexUploadBuffer, width, height);
++    UploadDecodedTexture(mTexUploadBuffer, width, height);
+ }
+ 
+ void Interpreter::ImportTextureRgba32(int tile, bool importReplacement) {
+@@ -534,7 +559,7 @@ void Interpreter::ImportTextureRgba32(int tile, bool importReplacement) {
+ 
+     uint32_t width = mRdp->texture_tile[tile].line_size_bytes / 2;
+     uint32_t height = (size_bytes / 2) / mRdp->texture_tile[tile].line_size_bytes;
+-    mRapi->UploadTexture(addr, width, height);
++    UploadDecodedTexture(addr, width, height);
+ }
+ 
+ void Interpreter::ImportTextureIA4(int tile, bool importReplacement) {
+@@ -566,7 +591,7 @@ void Interpreter::ImportTextureIA4(int tile, bool importReplacement) {
+     uint32_t width = mRdp->texture_tile[tile].line_size_bytes * 2;
+     uint32_t height = sizeBytes / mRdp->texture_tile[tile].line_size_bytes;
+ 
+-    mRapi->UploadTexture(mTexUploadBuffer, width, height);
++    UploadDecodedTexture(mTexUploadBuffer, width, height);
+ }
+ 
+ void Interpreter::ImportTextureIA8(int tile, bool importReplacement) {
+@@ -596,7 +621,7 @@ void Interpreter::ImportTextureIA8(int tile, bool importReplacement) {
+     uint32_t width = mRdp->texture_tile[tile].line_size_bytes;
+     uint32_t height = sizeBytes / mRdp->texture_tile[tile].line_size_bytes;
+ 
+-    mRapi->UploadTexture(mTexUploadBuffer, width, height);
++    UploadDecodedTexture(mTexUploadBuffer, width, height);
+ }
+ 
+ void Interpreter::ImportTextureIA16(int tile, bool importReplacement) {
+@@ -638,7 +663,7 @@ void Interpreter::ImportTextureIA16(int tile, bool importReplacement) {
+         }
+     }
+ 
+-    mRapi->UploadTexture(mTexUploadBuffer, width, height);
++    UploadDecodedTexture(mTexUploadBuffer, width, height);
+ }
+ 
+ void Interpreter::ImportTextureI4(int tile, bool importReplacement) {
+@@ -682,7 +707,7 @@ void Interpreter::ImportTextureI4(int tile, bool importReplacement) {
+         }
+     }
+ 
+-    mRapi->UploadTexture(mTexUploadBuffer, width, height);
++    UploadDecodedTexture(mTexUploadBuffer, width, height);
+ }
+ 
+ void Interpreter::ImportTextureI8(int tile, bool importReplacement) {
+@@ -707,7 +732,7 @@ void Interpreter::ImportTextureI8(int tile, bool importReplacement) {
+     uint32_t width = mRdp->texture_tile[tile].line_size_bytes;
+     uint32_t height = sizeBytes / mRdp->texture_tile[tile].line_size_bytes;
+ 
+-    mRapi->UploadTexture(mTexUploadBuffer, width, height);
++    UploadDecodedTexture(mTexUploadBuffer, width, height);
+ }
+ 
+ void Interpreter::ImportTextureCi4(int tile, bool importReplacement) {
+@@ -753,7 +778,7 @@ void Interpreter::ImportTextureCi4(int tile, bool importReplacement) {
+     uint32_t width = resultLineSizeBytes * 2;
+     uint32_t height = sizeBytes / resultLineSizeBytes;
+ 
+-    mRapi->UploadTexture(mTexUploadBuffer, width, height);
++    UploadDecodedTexture(mTexUploadBuffer, width, height);
+ }
+ 
+ void Interpreter::ImportTextureCi8(int tile, bool importReplacement) {
+@@ -791,7 +816,7 @@ void Interpreter::ImportTextureCi8(int tile, bool importReplacement) {
+     uint32_t width = resultLineSizeBytes;
+     uint32_t height = sizeBytes / resultLineSizeBytes;
+ 
+-    mRapi->UploadTexture(mTexUploadBuffer, width, height);
++    UploadDecodedTexture(mTexUploadBuffer, width, height);
+ }
+ 
+ void Interpreter::ImportTextureImg(int tile, bool importReplacement) {
+@@ -803,7 +828,7 @@ void Interpreter::ImportTextureImg(int tile, bool importReplacement) {
+ 
+     uint16_t width = metadata->width;
+     uint16_t height = metadata->height;
+-    mRapi->UploadTexture(addr, width, height);
++    UploadDecodedTexture(addr, width, height);
+ }
+ 
+ void Interpreter::ImportTextureRaw(int tile, bool importReplacement) {
+@@ -845,7 +870,7 @@ void Interpreter::ImportTextureRaw(int tile, bool importReplacement) {
+ 
+     if (resultNewLineSize == 4 * width && resultNewHeight == height) {
+         // Can use the texture directly since it has the correct dimensions
+-        mRapi->UploadTexture(addr, width, height);
++        UploadDecodedTexture(addr, width, height);
+         return;
+     }
+ 
+@@ -878,7 +903,7 @@ void Interpreter::ImportTextureRaw(int tile, bool importReplacement) {
+         memset(mTexUploadBuffer + resourceImageSizeBytes, 0, numLoadedBytes - resourceImageSizeBytes);
+     }
+ 
+-    mRapi->UploadTexture(mTexUploadBuffer, resultNewLineSize / 4, resultNewHeight);
++    UploadDecodedTexture(mTexUploadBuffer, resultNewLineSize / 4, resultNewHeight);
+ }
+ 
+ void Interpreter::ImportTexture(int i, int tile, bool importReplacement) {
+@@ -906,6 +931,10 @@ void Interpreter::ImportTexture(int i, int tile, bool importReplacement) {
+         return;
+     }
+ 
++    if (metadata->resource) {
++        mPreviewUploadTarget->previewResourceName = GetBaseTexturePath(metadata->resource->GetInitData()->Path);
++    }
++
+     if ((texFlags & TEX_FLAG_LOAD_AS_IMG) != 0) {
+         ImportTextureImg(tile, importReplacement);
+         return;
+@@ -1026,7 +1055,7 @@ void Interpreter::ImportTextureMask(int i, int tile) {
+         }
+     }
+ 
+-    mRapi->UploadTexture(mTexUploadBuffer, width, height);
++    UploadDecodedTexture(mTexUploadBuffer, width, height);
+ }
+ 
+ void Interpreter::NormalizeVector(float v[3]) {
+@@ -1162,6 +1191,13 @@ void Interpreter::GfxSpVertex(size_t n_vertices, size_t dest_index, const F3DVtx
+             return;
+         }
+ 
++        if (mGeometryObserver && mGeometryObserver->IsCapturing()) {
++            const auto& matrix = mRsp->modelview_matrix_stack[mRsp->modelview_matrix_stack_size - 1];
++            for (int axis = 0; axis < 3; ++axis)
++                d->viewPosition[axis] = v->ob[0] * matrix[0][axis] + v->ob[1] * matrix[1][axis] +
++                                        v->ob[2] * matrix[2][axis] + matrix[3][axis];
++        }
++
+         float x = v->ob[0] * mRsp->MP_matrix[0][0] + v->ob[1] * mRsp->MP_matrix[1][0] +
+                   v->ob[2] * mRsp->MP_matrix[2][0] + mRsp->MP_matrix[3][0];
+         float y = v->ob[0] * mRsp->MP_matrix[0][1] + v->ob[1] * mRsp->MP_matrix[1][1] +
+@@ -1359,7 +1395,9 @@ void Interpreter::GfxSpTri1(uint8_t vtx1_idx, uint8_t vtx2_idx, uint8_t vtx3_idx
+ 
+     // if (rand()%2) return;
+ 
+-    if (v1->clip_rej & v2->clip_rej & v3->clip_rej) {
++    const bool previewCapturing = mGeometryObserver && mGeometryObserver->IsCapturing();
++    bool rasterClipRejected = (v1->clip_rej & v2->clip_rej & v3->clip_rej) != 0;
++    if (rasterClipRejected && !previewCapturing) {
+         // The whole triangle lies outside the visible area
+         return;
+     }
+@@ -1391,11 +1429,11 @@ void Interpreter::GfxSpTri1(uint8_t vtx1_idx, uint8_t vtx2_idx, uint8_t vtx3_idx
+ 
+         if (cull_type == cull_front) {
+             if (cross <= 0) {
+-                return;
++                rasterClipRejected = true;
+             }
+         } else if (cull_type == cull_back) {
+             if (cross >= 0) {
+-                return;
++                rasterClipRejected = true;
+             }
+         } else if (cull_type == cull_both) {
+             // Why is this even an option?
+@@ -1403,6 +1441,7 @@ void Interpreter::GfxSpTri1(uint8_t vtx1_idx, uint8_t vtx2_idx, uint8_t vtx3_idx
+         }
+     }
+ 
++    if (rasterClipRejected && !previewCapturing) return;
+     bool depth_test = (mRsp->geometry_mode & G_ZBUFFER) == G_ZBUFFER;
+     bool depth_mask = (mRdp->other_mode_l & Z_UPD) == Z_UPD;
+     uint8_t depth_test_and_mask = (depth_test ? 1 : 0) | (depth_mask ? 2 : 0);
+@@ -1515,7 +1554,8 @@ void Interpreter::GfxSpTri1(uint8_t vtx1_idx, uint8_t vtx2_idx, uint8_t vtx3_idx
+     for (int i = 0; i < 2; i++) {
+         uint32_t tile = mRdp->first_tile_index + i;
+         if (comb->usedTextures[i]) {
+-            if (mRdp->textures_changed[i]) {
++            if (mRdp->textures_changed[i] || (mGeometryObserver && mGeometryObserver->IsCapturing() &&
++                mRenderingState.mTextures[i] && mRenderingState.mTextures[i]->second.previewPixels.empty())) {
+                 Flush();
+                 ImportTexture(i, tile, false);
+                 if (mRdp->loaded_texture[i].masked) {
+@@ -1591,6 +1631,146 @@ void Interpreter::GfxSpTri1(uint8_t vtx1_idx, uint8_t vtx2_idx, uint8_t vtx3_idx
+         }
+     }
+ 
++    if (mGeometryObserver && mGeometryObserver->IsCapturing() && !mGeometryReflectionPass && !mGeometryShadowPass && !invisible &&
++        (!mGeometryOverlayPass || !rasterClipRejected) &&
++        (mGeometrySunPass || mGeometryOverlayPass || (!is_rect && fabsf(mRsp->P_matrix[3][3]) < 0.001f &&
++         (mGeometrySunPass || mGeometrySkyPass || mGeometryGroundPass || mGeometrySpritePass || mGeometryGlassPass || mGeometryEmission || (mRsp->geometry_mode & G_ZBUFFER))))) {
++        float positions[3][3], uv[3][2] = {};
++        uint8_t colors[3][4];
++        GeometryMaterial material;
++        material.sky = mGeometrySkyPass;
++        material.ground = mGeometryGroundPass;
++        material.sprite = mGeometrySpritePass || mGeometrySunPass;
++        material.sun = mGeometrySunPass;
++        material.unlitSprite = material.sprite && !(mRsp->geometry_mode & G_LIGHTING);
++        material.glass = mGeometryGlassPass;
++        material.overlay = mGeometryOverlayPass;
++        material.screen = material.overlay;
++        material.metal = mGeometryMetalPass && !material.overlay;
++        material.effectIndex = mGeometryEffectIndex;
++        material.emission = mGeometryEmission;
++        material.emissionEvent = mGeometryEmissionEvent;
++        if (material.emission || material.sun) {
++            const auto& matrix = mRsp->modelview_matrix_stack[mRsp->modelview_matrix_stack_size - 1];
++            for (int axis = 0; axis < 3; ++axis) material.lightPosition[axis] = matrix[3][axis];
++            if(material.emission==2){
++                float length=0;for(int axis=0;axis<3;++axis)length+=matrix[2][axis]*matrix[2][axis];
++                if(length>.000001f){length=sqrtf(length);for(int axis=0;axis<3;++axis)material.lightDirection[axis]=matrix[2][axis]/length;}
++                length=0;for(int axis=0;axis<3;++axis)length+=matrix[1][axis]*matrix[1][axis];
++                if(length>.000001f){length=sqrtf(length);for(int axis=0;axis<3;++axis)material.lightUp[axis]=matrix[1][axis]/length;}
++            }
++            const RGBA light = material.emission == 2 ? mRdp->env_color : mRdp->prim_color;
++            material.lightColor[0] = light.r; material.lightColor[1] = light.g; material.lightColor[2] = light.b;
++            if(material.sun) {
++                float clip[4]={};
++                for(int col=0;col<4;++col){clip[col]=mRsp->P_matrix[3][col];for(int row=0;row<3;++row)clip[col]+=material.lightPosition[row]*mRsp->P_matrix[row][col];}
++                if(fabsf(clip[3])>.000001f)for(int axis=0;axis<2;++axis)material.sunCenterNdc[axis]=clip[axis]/clip[3];
++            }
++        }
++        material.alphaTest = texture_edge || alpha_threshold;
++        material.translucent = (use_alpha || material.overlay || material.sprite) && !material.alphaTest;
++        material.fog = use_fog;
++        material.fogColor[0] = mRdp->fog_color.r;
++        material.fogColor[1] = mRdp->fog_color.g;
++        material.fogColor[2] = mRdp->fog_color.b;
++        if (material.fog) {
++            const float start = -float(mRsp->fog_offset) / mRsp->fog_mul + mRsp->P_matrix[2][2];
++            const float end = (255.0f - mRsp->fog_offset) / mRsp->fog_mul + mRsp->P_matrix[2][2];
++            if (fabsf(start) > 0.000001f && fabsf(end) > 0.000001f) {
++                material.fogNear = mRsp->P_matrix[3][2] / start;
++                material.fogFar = mRsp->P_matrix[3][2] / end;
++            }
++        }
++        const int texture = comb->usedTextures[0] ? 0 : (comb->usedTextures[1] ? 1 : -1);
++        if (texture >= 0 && mRenderingState.mTextures[texture]) {
++            const auto& cached = mRenderingState.mTextures[texture]->second;
++            material.texture = {cached.previewRevision, cached.previewPixels.data(), cached.previewWidth,
++                                cached.previewHeight, cached.previewResourceName.c_str(), cached.cms, cached.cmt,
++                                cached.linear_filter, cached.previewOpaque, cached.previewContentHash};
++        }
++        bool shade = false, primitive = false, environment = false;
++        for (const auto input : comb->shader_input_mapping[0]) {
++            shade |= input == G_CCMUX_SHADE;
++            primitive |= input == G_CCMUX_PRIMITIVE;
++            environment |= input == G_CCMUX_ENVIRONMENT;
++        }
++        material.colorLerp = primitive && environment && !shade && texture >= 0;
++        material.colorPrim[0]=mRdp->prim_color.r; material.colorPrim[1]=mRdp->prim_color.g; material.colorPrim[2]=mRdp->prim_color.b;
++        material.colorEnv[0]=mRdp->env_color.r; material.colorEnv[1]=mRdp->env_color.g; material.colorEnv[2]=mRdp->env_color.b;
++        if (material.emission && material.colorLerp) memcpy(material.lightColor, material.colorEnv, 3);
++        // Evaluate native alpha cycles instead of multiplying every mentioned input.
++        // Opaque AA/fog models often mention alpha inputs while their final output is 1.
++        auto nativeAlpha = [&](const LoadedVertex* vertex, float textureAlpha) {
++            if (!use_alpha) return 1.0f;
++            float combined = 0;
++            for (unsigned cycle = 0; cycle < (use_2cyc ? 2u : 1u); ++cycle) {
++                const unsigned shift = cycle * 28 + 16;
++                auto input = [&](unsigned selector, bool multiplier) {
++                    switch (selector) {
++                        case G_ACMUX_COMBINED: return multiplier ? 1.0f : combined;
++                        case G_ACMUX_TEXEL0: case G_ACMUX_TEXEL1: return textureAlpha;
++                        case G_ACMUX_PRIMITIVE: return mRdp->prim_color.a / 255.0f;
++                        case G_ACMUX_SHADE: return use_fog ? 1.0f : vertex->color.a / 255.0f;
++                        case G_ACMUX_ENVIRONMENT: return mRdp->env_color.a / 255.0f;
++                        case G_ACMUX_1: return multiplier ? mRdp->prim_lod_fraction / 255.0f : 1.0f;
++                        default: return 0.0f;
++                    }
++                };
++                const auto mode = mRdp->combine_mode;
++                const float a = input((mode >> shift) & 7, false);
++                const float b = input((mode >> (shift + 3)) & 7, false);
++                const float c = input((mode >> (shift + 6)) & 7, true);
++                const float d = input((mode >> (shift + 9)) & 7, false);
++                combined = std::clamp((a - b) * c + d, 0.0f, 1.0f);
++            }
++            return combined;
++        };
++        const float alpha0 = nativeAlpha(v_arr[0], 0), alpha1 = nativeAlpha(v_arr[0], 1);
++        material.textureAlpha = fabsf(alpha1 - alpha0) > .001f || fabsf(nativeAlpha(v_arr[0], .5f) - alpha0) > .001f;
++        for (int vertex = 0; vertex < 3; ++vertex) {
++            material.fogFactors[vertex] = material.fog ? v_arr[vertex]->color.a : 0;
++            if(material.sun) {
++                const auto* v=v_arr[vertex];const float w=fabsf(v->w)>.000001f?v->w:1.0f;
++                material.sunNdc[vertex][0]=v->x/w;material.sunNdc[vertex][1]=v->y/w;
++            }
++            memcpy(positions[vertex], v_arr[vertex]->viewPosition, sizeof(positions[vertex]));
++            if (material.screen) {
++                const auto* v = v_arr[vertex];
++                const float w = fabsf(v->w) > 0.000001f ? v->w : 1.0f;
++                positions[vertex][0] = v->x / w; positions[vertex][1] = v->y / w; positions[vertex][2] = 0;
++            }
++            RGBA color = shade ? v_arr[vertex]->color : (primitive ? mRdp->prim_color :
++                         (environment ? mRdp->env_color : RGBA{255,255,255,255}));
++            if (shade && (mRsp->geometry_mode & G_LIGHTING) && !material.overlay && !material.emission) {
++                color.r = color.g = color.b = 255;
++            }
++            if (shade && primitive) {
++                color.r = uint32_t(color.r) * mRdp->prim_color.r / 255;
++                color.g = uint32_t(color.g) * mRdp->prim_color.g / 255;
++                color.b = uint32_t(color.b) * mRdp->prim_color.b / 255;
++            }
++            if (material.colorLerp) color.r = color.g = color.b = 255;
++            colors[vertex][0] = color.r; colors[vertex][1] = color.g; colors[vertex][2] = color.b;
++            colors[vertex][3] = uint8_t(std::clamp(nativeAlpha(v_arr[vertex], 1) * 255.0f, 0.0f, 255.0f));
++            if (texture >= 0 && tex_width[texture] && tex_height[texture]) {
++                const auto& tile = mRdp->texture_tile[mRdp->first_tile_index + texture];
++                float u = v_arr[vertex]->u / 32.0f, v = v_arr[vertex]->v / 32.0f;
++                if (tile.shifts) u *= tile.shifts <= 10 ? 1.0f / (1 << tile.shifts) : float(1 << (16 - tile.shifts));
++                if (tile.shiftt) v *= tile.shiftt <= 10 ? 1.0f / (1 << tile.shiftt) : float(1 << (16 - tile.shiftt));
++                u -= tile.uls / 4.0f; v -= tile.ult / 4.0f;
++                if (material.texture.linear) {u += 0.5f; v += 0.5f;}
++                uv[vertex][0] = u / tex_width[texture];
++                uv[vertex][1] = v / tex_height[texture];
++                if (tm & (1 << (2 * texture))) uv[vertex][0] = std::clamp(uv[vertex][0], 0.5f / tex_width[texture], (tex_width2[texture] - 0.5f) / tex_width[texture]);
++                if (tm & (1 << (2 * texture + 1))) uv[vertex][1] = std::clamp(uv[vertex][1], 0.5f / tex_height[texture], (tex_height2[texture] - 0.5f) / tex_height[texture]);
++            }
++        }
++        const float scale = fabsf(mRsp->P_matrix[1][1]);
++        if (material.screen || scale > 0.001f) mGeometryObserver->Triangle(positions, colors, uv, material, 2.0f * atanf(1.0f / scale));
++    }
++
++    if (rasterClipRejected) return;
++
+     struct ShaderProgram* prg = comb->prg[tm];
+     if (prg == NULL) {
+         comb->prg[tm] = prg =
+@@ -2726,8 +2906,73 @@ bool gfx_invalidate_tex_cache_handler_f3dex2(F3DGfx** cmd) {
+     return false;
+ }
+ 
++void Interpreter::CaptureGeometryCamera() {
++    if (mGeometryObserver && mGeometryObserver->IsCapturing())
++        mGeometryObserver->Camera(mRsp->modelview_matrix_stack[mRsp->modelview_matrix_stack_size - 1]);
++}
++
++void Interpreter::CaptureGeometryBurst(uint32_t source, float size) {
++    if (!mGeometryObserver || !mGeometryObserver->IsCapturing() || mGeometryReflectionPass || mGeometryShadowPass) return;
++    const auto& matrix = mRsp->modelview_matrix_stack[mRsp->modelview_matrix_stack_size - 1];
++    float position[3]={matrix[3][0],matrix[3][1],matrix[3][2]};
++    mGeometryObserver->Burst(position,source,size);
++}
++
+ bool gfx_noop_handler_f3dex2(F3DGfx** cmd0) {
+     F3DGfx* cmd = *cmd0;
++    auto gfx = Fast::mInstance.lock();
++    if (cmd->words.w1 == GFX_OBSERVER_REFLECTION_BEGIN) gfx->mGeometryReflectionPass = true;
++    if (cmd->words.w1 == GFX_OBSERVER_REFLECTION_END) gfx->mGeometryReflectionPass = false;
++    if (cmd->words.w1 == GFX_OBSERVER_SUN_BEGIN) gfx->mGeometrySunPass = true;
++    if (cmd->words.w1 == GFX_OBSERVER_SUN_END) gfx->mGeometrySunPass = false;
++    if (cmd->words.w1 == GFX_OBSERVER_SKY_BEGIN) gfx->mGeometrySkyPass = true;
++    if (cmd->words.w1 == GFX_OBSERVER_SKY_END) gfx->mGeometrySkyPass = false;
++    if (cmd->words.w1 == GFX_OBSERVER_CAMERA) gfx->CaptureGeometryCamera();
++    if (cmd->words.w1 == GFX_OBSERVER_OVERLAY_BEGIN) { ++gfx->mGeometryOverlayDepth; gfx->mGeometryOverlayPass = true; }
++    if (cmd->words.w1 == GFX_OBSERVER_OVERLAY_END) { if(gfx->mGeometryOverlayDepth) --gfx->mGeometryOverlayDepth; gfx->mGeometryOverlayPass = gfx->mGeometryOverlayDepth != 0; }
++    if (cmd->words.w1 == GFX_OBSERVER_SPRITE_BEGIN) gfx->mGeometrySpritePass = true;
++    if (cmd->words.w1 == GFX_OBSERVER_SPRITE_END) gfx->mGeometrySpritePass = false;
++    if (cmd->words.w1 == GFX_OBSERVER_METAL_BEGIN) gfx->mGeometryMetalPass = true;
++    if (cmd->words.w1 == GFX_OBSERVER_METAL_END) gfx->mGeometryMetalPass = false;
++    if (cmd->words.w1 == GFX_OBSERVER_GROUND_BEGIN) gfx->mGeometryGroundPass = true;
++    if (cmd->words.w1 == GFX_OBSERVER_GROUND_END) gfx->mGeometryGroundPass = false;
++    if (cmd->words.w1 == GFX_OBSERVER_SHADOW_BEGIN) gfx->mGeometryShadowPass = true;
++    if (cmd->words.w1 == GFX_OBSERVER_SHADOW_END) gfx->mGeometryShadowPass = false;
++    static_assert(GFX_OBSERVER_EFFECT_SOURCE_BASE!=GFX_OBSERVER_LASER_SOURCE_BASE && GFX_OBSERVER_EFFECT_SOURCE_BASE!=GFX_OBSERVER_BOMB_SOURCE_BASE && GFX_OBSERVER_EFFECT_SOURCE_BASE!=GFX_OBSERVER_ENGINE_SOURCE_BASE && GFX_OBSERVER_EFFECT_SOURCE_BASE!=GFX_OBSERVER_BURST_SOURCE_BASE && GFX_OBSERVER_EFFECT_SOURCE_BASE!=(GFX_OBSERVER_CAMERA & 0xffff0000u));
++    if((cmd->words.w1 & 0xffff0000u)==GFX_OBSERVER_EFFECT_SOURCE_BASE)gfx->mGeometryEffectIndex=uint16_t(cmd->words.w1 & 0xffffu);
++    if(cmd->words.w1==GFX_OBSERVER_EFFECT_END)gfx->mGeometryEffectIndex=0xffff;
++    static_assert((GFX_OBSERVER_CAMERA & 0xffff0000u) != GFX_OBSERVER_LASER_SOURCE_BASE);
++    static_assert((GFX_OBSERVER_CAMERA & 0xffff0000u) != GFX_OBSERVER_ENGINE_SOURCE_BASE);
++    static_assert(GFX_OBSERVER_LASER_SOURCE_BASE != GFX_OBSERVER_ENGINE_SOURCE_BASE);
++    static_assert((GFX_OBSERVER_CAMERA & 0xffff0000u) != GFX_OBSERVER_BURST_SOURCE_BASE);
++    static_assert(GFX_OBSERVER_LASER_SOURCE_BASE != GFX_OBSERVER_BURST_SOURCE_BASE);
++    static_assert(GFX_OBSERVER_ENGINE_SOURCE_BASE != GFX_OBSERVER_BURST_SOURCE_BASE);
++    if ((cmd->words.w1 & 0xffff0000u) == GFX_OBSERVER_BURST_SOURCE_BASE)
++        gfx->CaptureGeometryBurst(cmd->words.w1 & 255u, float((cmd->words.w1 >> 8) & 255u) / 16.0f);
++    if(cmd->words.w1 == GFX_OBSERVER_GLASS_BEGIN)gfx->mGeometryGlassPass = true;
++    if(cmd->words.w1 == GFX_OBSERVER_GLASS_END)gfx->mGeometryGlassPass = false;
++    static_assert((GFX_OBSERVER_CAMERA & 0xffff0000u) != GFX_OBSERVER_BOMB_SOURCE_BASE);
++    static_assert(GFX_OBSERVER_BOMB_SOURCE_BASE != GFX_OBSERVER_LASER_SOURCE_BASE);
++    static_assert(GFX_OBSERVER_BOMB_SOURCE_BASE != GFX_OBSERVER_ENGINE_SOURCE_BASE);
++    static_assert(GFX_OBSERVER_BOMB_SOURCE_BASE != GFX_OBSERVER_BURST_SOURCE_BASE);
++    if((cmd->words.w1 & 0xffff0000u) == GFX_OBSERVER_BOMB_SOURCE_BASE) {
++        gfx->mGeometryEmission = 3;gfx->mGeometryEmissionEvent = 0x30000u | (cmd->words.w1 & 0xffffu);
++    }
++    // Identity comes from the owning projectile/player/actor slot, not draw order.
++    if ((cmd->words.w1 & 0xffff0000u) == GFX_OBSERVER_LASER_SOURCE_BASE) {
++        gfx->mGeometryEmission = 1;
++        gfx->mGeometryEmissionEvent = 0x10000u | (cmd->words.w1 & 0xffffu);
++    }
++    if ((cmd->words.w1 & 0xffff0000u) == GFX_OBSERVER_ENGINE_SOURCE_BASE)
++        gfx->mGeometryEngineSource = cmd->words.w1 & 0xffffu;
++    if (cmd->words.w1 == GFX_OBSERVER_ENGINE_BEGIN) {
++        gfx->mGeometryEmission = 2;
++        gfx->mGeometryEmissionEvent = 0x20000u | gfx->mGeometryEngineSource;
++    }
++    if (cmd->words.w1 == GFX_OBSERVER_EMISSION_END) {
++        gfx->mGeometryEmission = 0;
++        gfx->mGeometryEngineSource = 0;
++    }
+     const char* filename = (const char*)(cmd)->words.w1;
+     uint32_t p = C0(16, 8);
+     uint32_t l = C0(0, 16);
+@@ -4213,6 +4458,10 @@ void Interpreter::Destroy() {
+     mRdp->loaded_texture[1].raw_tex_metadata.resource = nullptr;
+ }
+ 
++bool Interpreter::ReadNativeColorFrame(std::vector<uint8_t>& pixels, uint32_t& width, uint32_t& height) {
++    return mRapi->ReadFramebufferRGBA(mRendersToFb ? mGameFb : 0, pixels, width, height);
++}
++
+ GfxRenderingAPI* Interpreter::GetCurrentRenderingAPI() {
+     return mRapi;
+ }
+@@ -4292,6 +4541,15 @@ void Interpreter::StartFrame() {
+ GfxExecStack g_exec_stack = {};
+ 
+ void Interpreter::Run(Gfx* commands, const std::unordered_map<Mtx*, MtxF>& mtx_replacements) {
++    mGeometryReflectionPass = false;
++    mGeometrySkyPass = false;
++    mGeometryGroundPass = mGeometryShadowPass = false;
++    mGeometrySunPass = false;
++    mGeometryOverlayDepth = 0;
++    mGeometryOverlayPass = mGeometryMetalPass = mGeometrySpritePass = mGeometryGlassPass = false;
++    mGeometryEffectIndex = 0xffff;
++    mGeometryEmission = 0; mGeometryEmissionEvent = mGeometryEngineSource = 0;
++    if (mGeometryObserver) mGeometryObserver->BeginFrame();
+     SpReset();
+ 
+     mGetPixelDepthPending.clear();
+@@ -4357,6 +4615,7 @@ void Interpreter::Run(Gfx* commands, const std::unordered_map<Mtx*, MtxF>& mtx_r
+ }
+ 
+ void Interpreter::EndFrame() {
++    if (mGeometryObserver) mGeometryObserver->EndFrame();
+     mRapi->EndFrame();
+     mWapi->SwapBuffersBegin();
+     mRapi->FinishRender();
+@@ -4634,3 +4893,5 @@ extern "C" int gfx_create_framebuffer(uint32_t width, uint32_t height, uint32_t
+ extern "C" void gfx_texture_cache_clear() {
+     Fast::mInstance.lock().get()->TextureCacheClear();
+ }
++
++
+diff --git a/src/graphic/Fast3D/interpreter.h b/src/graphic/Fast3D/interpreter.h
+index e9e3f3b4..d30d8ded 100644
+--- a/src/graphic/Fast3D/interpreter.h
++++ b/src/graphic/Fast3D/interpreter.h
+@@ -9,6 +9,7 @@
+ #include <vector>
+ #include <stack>
+ #include <string>
++#include "GeometryObserver.h"
+ 
+ #include "graphic/Fast3D/lus_gbi.h"
+ #include "libultraship/libultra/types.h"
+@@ -192,6 +193,12 @@ struct TextureCacheValue {
+     uint32_t texture_id;
+     uint8_t cms, cmt;
+     bool linear_filter;
++    std::vector<uint8_t> previewPixels;
++    uint32_t previewWidth = 0, previewHeight = 0;
++    uint64_t previewRevision = 0;
++    uint64_t previewContentHash = 0;
++    std::string previewResourceName;
++    bool previewOpaque = true;
+ 
+     std::list<struct TextureCacheMapIter>::iterator lru_location;
+ };
+@@ -206,6 +213,7 @@ struct RGBA {
+ 
+ struct LoadedVertex {
+     float x, y, z, w;
++    float viewPosition[3] = {};
+     float u, v;
+     struct RGBA color;
+     uint8_t clip_rej;
+@@ -362,9 +370,22 @@ class Interpreter {
+     void Destroy();
+     void GetDimensions(uint32_t* width, uint32_t* height, int32_t* posX, int32_t* posY);
+     GfxRenderingAPI* GetCurrentRenderingAPI();
++    bool ReadNativeColorFrame(std::vector<uint8_t>& pixels, uint32_t& width, uint32_t& height);
+     void StartFrame();
+     void Run(Gfx* commands, const std::unordered_map<Mtx*, MtxF>& mtx_replacements);
+     void EndFrame();
++    void SetGeometryObserver(GeometryObserver* observer) { mGeometryObserver = observer; }
++    GeometryObserver* mGeometryObserver = nullptr;
++    void CaptureGeometryCamera();
++    void CaptureGeometryBurst(uint32_t source, float size);
++    bool mGeometryReflectionPass = false;
++    bool mGeometrySkyPass = false, mGeometrySunPass = false;
++    bool mGeometryGroundPass = false, mGeometryShadowPass = false;
++    uint32_t mGeometryOverlayDepth = 0; // Nested HUD scopes share one overlay pass.
++    bool mGeometryOverlayPass = false, mGeometryMetalPass = false, mGeometrySpritePass = false, mGeometryGlassPass = false;
++    uint16_t mGeometryEffectIndex = 0xffff;
++    uint8_t mGeometryEmission = 0;
++    uint32_t mGeometryEmissionEvent = 0, mGeometryEngineSource = 0;
+     void HandleWindowEvents();
+     bool IsFrameReady();
+     bool ViewportMatchesRendererResolution();
+@@ -405,6 +426,7 @@ class Interpreter {
+     void ImportTextureRaw(int tile, bool importReplacement);
+     void ImportTextureImg(int tile, bool importReplacement);
+     void ImportTexture(int i, int tile, bool importReplacement);
++    void UploadDecodedTexture(const uint8_t* pixels, uint32_t width, uint32_t height);
+     void ImportTextureMask(int i, int tile);
+     void CalculateNormalDir(const F3DLight_t*, float coeffs[3]);
+ 
+@@ -477,6 +499,8 @@ class Interpreter {
+     std::map<ColorCombinerKey, ColorCombiner> mColorCombinerPool; // color_combiner_pool;
+     std::map<ColorCombinerKey, ColorCombiner>::iterator mPrevCombiner = mColorCombinerPool.end();
+     uint8_t* mTexUploadBuffer = nullptr;
++    TextureCacheValue* mPreviewUploadTarget = nullptr;
++    uint64_t mPreviewTextureRevision = 0;
+ 
+     GfxDimensions mGfxCurrentWindowDimensions{}; // gfx_current_window_dimensions;
+     int32_t mCurWindowPosX{};
+diff --git a/src/public/bridge/gfxbridge.h b/src/public/bridge/gfxbridge.h
+index 0ae5f188..9c974f59 100644
+--- a/src/public/bridge/gfxbridge.h
++++ b/src/public/bridge/gfxbridge.h
+@@ -1,25 +1,61 @@
+-#pragma once
+-
+-#include "stdint.h"
+-
+-typedef enum UcodeHandlers {
+-    ucode_f3db,
+-    ucode_f3d,
+-    ucode_f3dex,
+-    ucode_f3dexb,
+-    ucode_f3dex2,
+-    ucode_s2dex,
+-    ucode_max,
+-} UcodeHandlers;
+-
+-#ifdef __cplusplus
+-extern "C" {
+-#endif
+-
+-void GfxSetNativeDimensions(uint32_t width, uint32_t height);
+-void GfxGetPixelDepthPrepare(float x, float y);
+-uint16_t GfxGetPixelDepth(float x, float y);
+-
+-#ifdef __cplusplus
+-}
+-#endif
++#pragma once
++
++#include "stdint.h"
++
++// Geometry consumers exclude the raster reflection copies between these tags.
++// The original raster backend still executes every command in that pass.
++#define GFX_OBSERVER_REFLECTION_BEGIN 0x52545801u
++#define GFX_OBSERVER_REFLECTION_END 0x52545802u
++#define GFX_OBSERVER_SKY_BEGIN 0x52545803u
++#define GFX_OBSERVER_CAMERA 0x52545805u
++#define GFX_OBSERVER_SKY_END 0x52545804u
++#define GFX_OBSERVER_GROUND_BEGIN 0x52545806u
++#define GFX_OBSERVER_GROUND_END 0x52545807u
++#define GFX_OBSERVER_SHADOW_BEGIN 0x52545808u
++#define GFX_OBSERVER_SHADOW_END 0x52545809u
++#define GFX_OBSERVER_LASER_SOURCE_BASE 0x52560000u
++#define GFX_OBSERVER_BURST_SOURCE_BASE 0x52570000u
++#define GFX_OBSERVER_BURST_SOURCE(index, size) (GFX_OBSERVER_BURST_SOURCE_BASE | (((size) & 255u) << 8) | ((index) & 255u))
++#define GFX_OBSERVER_ENGINE_SOURCE_BASE 0x52550000u
++#define GFX_OBSERVER_LASER_SOURCE(index) (GFX_OBSERVER_LASER_SOURCE_BASE | ((index) & 0xffffu))
++#define GFX_OBSERVER_ENGINE_SOURCE(index) (GFX_OBSERVER_ENGINE_SOURCE_BASE | ((index) & 0xffffu))
++#define GFX_OBSERVER_OVERLAY_BEGIN 0x5254580du
++#define GFX_OBSERVER_OVERLAY_END 0x5254580eu
++#define GFX_OBSERVER_METAL_BEGIN 0x5254580fu
++#define GFX_OBSERVER_METAL_END 0x52545810u
++#define GFX_OBSERVER_SPRITE_BEGIN 0x52545811u
++#define GFX_OBSERVER_SPRITE_END 0x52545812u
++#define GFX_OBSERVER_GLASS_BEGIN 0x52545815u
++#define GFX_OBSERVER_GLASS_END 0x52545816u
++#define GFX_OBSERVER_SUN_BEGIN 0x52545817u
++#define GFX_OBSERVER_SUN_END 0x52545818u
++#define GFX_OBSERVER_BOMB_SOURCE_BASE 0x52580000u
++#define GFX_OBSERVER_BOMB_SOURCE(index) (GFX_OBSERVER_BOMB_SOURCE_BASE | ((index) & 0xffffu))
++// Native effect identity is separate from light/emission classification.
++#define GFX_OBSERVER_EFFECT_SOURCE_BASE 0x52590000u
++#define GFX_OBSERVER_EFFECT_SOURCE(index) (GFX_OBSERVER_EFFECT_SOURCE_BASE | ((index) & 0xffffu))
++#define GFX_OBSERVER_EFFECT_END 0x52545819u
++#define GFX_OBSERVER_ENGINE_BEGIN 0x5254580bu
++#define GFX_OBSERVER_EMISSION_END 0x5254580cu
++
++typedef enum UcodeHandlers {
++    ucode_f3db,
++    ucode_f3d,
++    ucode_f3dex,
++    ucode_f3dexb,
++    ucode_f3dex2,
++    ucode_s2dex,
++    ucode_max,
++} UcodeHandlers;
++
++#ifdef __cplusplus
++extern "C" {
++#endif
++
++void GfxSetNativeDimensions(uint32_t width, uint32_t height);
++void GfxGetPixelDepthPrepare(float x, float y);
++uint16_t GfxGetPixelDepth(float x, float y);
++
++#ifdef __cplusplus
++}
++#endif

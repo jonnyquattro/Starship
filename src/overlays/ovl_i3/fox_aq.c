@@ -1,3 +1,5 @@
+#include <string.h>
+#include "port/network/CoopNetwork.h"
 /*
  * File: fox_aq.c
  * System: Aquas
@@ -426,7 +428,34 @@ void Aquas_801A9728(AqSculpin* this, f32 radius, f32 scale, s32 spread) {
     }
 }
 
+
+// Each human owns their native targeting state, independent of camera-role swaps.
+typedef struct AquasAimState {
+    s32 target[6], torpedoTimer;
+    f32 aim[12], torpedoPosition[3], torpedoSpeed, torpedoScale;
+} AquasAimState;
+static AquasAimState sAquasAim[4];
+static void Aquas_CopyAim(AquasAimState* state, bool save) {
+    if (save) {
+        memcpy(state->target, D_i3_801C4190, sizeof(state->target));
+        memcpy(state->aim, D_i3_801C41B8, sizeof(state->aim));
+        memcpy(state->torpedoPosition, &D_i3_801C41B8[21], sizeof(state->torpedoPosition));
+        state->torpedoTimer = D_i3_801C4454;
+        state->torpedoSpeed = D_i3_801C4458; state->torpedoScale = D_i3_801C445C;
+    } else {
+        memcpy(D_i3_801C4190, state->target, sizeof(state->target));
+        memcpy(D_i3_801C41B8, state->aim, sizeof(state->aim));
+        memcpy(&D_i3_801C41B8[21], state->torpedoPosition, sizeof(state->torpedoPosition));
+        D_i3_801C4454 = state->torpedoTimer;
+        D_i3_801C4458 = state->torpedoSpeed; D_i3_801C445C = state->torpedoScale;
+    }
+}
+static int Aquas_AimHuman(int role) {
+    return Play_GetPlayerCount() >= 2 ? Play_GetHumanPlayerNumber(role) - 1 : 0;
+}
+
 void Aquas_InitLevel(void) {
+    memset(sAquasAim, 0, sizeof(sAquasAim));
     s32 i;
     f32* var_v0;
     f32* var_v0_4;
@@ -647,12 +676,15 @@ void Aquas_801A9ED0(Player* player) {
 }
 
 // Blue Marine Reticle
-void Aquas_801AA20C(void) {
+static void Aquas_DrawReticleNative(Player* player) {
+#ifdef STARSHIP_RTX_PREVIEW
+    gDPNoOpTag(gMasterDisp++, GFX_OBSERVER_OVERLAY_BEGIN);
+#endif
     s32 i;
     f32 x;
     f32 y;
 
-    if (gPlayer[0].draw) {
+    if (player->draw) {
         Matrix_Push(&gGfxMatrix);
         Math_SmoothStepToF(&D_i3_801C41B8[5], 3.0f, 1.0f, 4.0f, 0.0001f);
         RCP_SetupDL(&gMasterDisp, SETUPDL_61);
@@ -667,7 +699,7 @@ void Aquas_801AA20C(void) {
             }
 
             Matrix_Translate(gGfxMatrix, D_i3_801C41B8[0] + x, D_i3_801C41B8[1] + y,
-                             D_i3_801C41B8[2] + gPlayer[0].zPath, MTXF_APPLY);
+                             D_i3_801C41B8[2] + player->zPath, MTXF_APPLY);
             Matrix_Scale(gGfxMatrix, D_i3_801C41B8[5], D_i3_801C41B8[5], D_i3_801C41B8[5], MTXF_APPLY);
 
             for (i = 0; i < 4; i++) {
@@ -680,7 +712,7 @@ void Aquas_801AA20C(void) {
             }
         } else {
             gDPSetPrimColor(gMasterDisp++, 0x00, 0x00, 255, 0, 0, 255);
-            Matrix_Translate(gGfxMatrix, D_i3_801C41B8[0], D_i3_801C41B8[1], D_i3_801C41B8[2] + gPlayer[0].zPath,
+            Matrix_Translate(gGfxMatrix, D_i3_801C41B8[0], D_i3_801C41B8[1], D_i3_801C41B8[2] + player->zPath,
                              MTXF_APPLY);
             Matrix_Scale(gGfxMatrix, D_i3_801C41B8[5], D_i3_801C41B8[5], D_i3_801C41B8[5], MTXF_APPLY);
             Matrix_SetGfxMtx(&gMasterDisp);
@@ -688,6 +720,20 @@ void Aquas_801AA20C(void) {
         }
         Matrix_Pop(&gGfxMatrix);
     }
+#ifdef STARSHIP_RTX_PREVIEW
+    gDPNoOpTag(gMasterDisp++, GFX_OBSERVER_OVERLAY_END);
+#endif
+}
+
+void Aquas_801AA20C(void) {
+    int role = gPlayerNum;
+    if (role < 0 || role >= Play_GetPlayerCount() || gPlayer[role].state != PLAYERSTATE_ACTIVE) return;
+    if (Play_GetPlayerCount() == 1) { Aquas_DrawReticleNative(&gPlayer[role]); return; }
+    AquasAimState saved; Aquas_CopyAim(&saved, true);
+    int human = Aquas_AimHuman(role);
+    Aquas_CopyAim(&sAquasAim[human], false);
+    Aquas_DrawReticleNative(&gPlayer[role]);
+    Aquas_CopyAim(&sAquasAim[human], true); Aquas_CopyAim(&saved, false);
 }
 
 void Aquas_801AA4BC(Player* player) {
@@ -1085,7 +1131,7 @@ void Aquas_BlueMarineDown(Player* player) {
     Cutscene_KillPlayer(player);
 }
 
-void Aquas_801ABA40(PlayerShot* shot) {
+static void Aquas_UpdateTorpedoNative(PlayerShot* shot) {
     f32 sp7C;
     f32 sp78;
     f32 sp74;
@@ -1098,9 +1144,9 @@ void Aquas_801ABA40(PlayerShot* shot) {
     D_i3_801C41B8[22] = shot->obj.pos.y;
     D_i3_801C41B8[23] = shot->obj.pos.z;
 
-    if ((fabsf(shot->obj.pos.z - (gPlayer[0].cam.eye.z - gPathProgress)) > 10000.0f) ||
-        (fabsf(shot->obj.pos.y - gPlayer[0].cam.eye.y) > 1500.0f) ||
-        ((fabsf(shot->obj.pos.x - gPlayer[0].cam.eye.x) > 4000.0f) && (shot->unk_5C != 0))) {
+    if ((fabsf(shot->obj.pos.z - (gPlayer[shot->sourceId].cam.eye.z - gPathProgress)) > 10000.0f) ||
+        (fabsf(shot->obj.pos.y - gPlayer[shot->sourceId].cam.eye.y) > 1500.0f) ||
+        ((fabsf(shot->obj.pos.x - gPlayer[shot->sourceId].cam.eye.x) > 4000.0f) && (shot->unk_5C != 0))) {
         shot->timer = 0;
     }
 
@@ -1137,8 +1183,8 @@ void Aquas_801ABA40(PlayerShot* shot) {
         switch (shot->unk_5C) {
             case 0:
                 shot->timer = 50;
-                shot->obj.rot.y = gPlayer[0].rot.y;
-                shot->obj.rot.x = gPlayer[0].rot.x;
+                shot->obj.rot.y = gPlayer[shot->sourceId].rot.y;
+                shot->obj.rot.x = gPlayer[shot->sourceId].rot.x;
                 shot->unk_5C++;
                 break;
 
@@ -1207,11 +1253,22 @@ void Aquas_801ABA40(PlayerShot* shot) {
     }
 }
 
+void Aquas_801ABA40(PlayerShot* shot) {
+    if (shot->sourceId < 0 || shot->sourceId >= Play_GetPlayerCount()) return;
+    if (Play_GetPlayerCount() == 1) { Aquas_UpdateTorpedoNative(shot); return; }
+    AquasAimState saved; Aquas_CopyAim(&saved, true);
+    int human = Aquas_AimHuman(shot->sourceId);
+    Aquas_CopyAim(&sAquasAim[human], false);
+    Aquas_UpdateTorpedoNative(shot);
+    Aquas_CopyAim(&sAquasAim[human], true); Aquas_CopyAim(&saved, false);
+}
+
 void Aquas_BlueMarineTorpedo(Player* player) {
     s32 i;
     PlayerShot* shot;
 
-    for (i = 15, shot = &gPlayerShots[15]; i < ARRAY_COUNT(gPlayerShots); i++, shot++) {
+    int slot = 15 - (Play_GetPlayerCount() >= 2 ? player->num : 0);
+    for (i = slot, shot = &gPlayerShots[slot]; i <= slot; i++, shot++) {
         if (shot->obj.status == SHOT_FREE) {
             CALL_CANCELLABLE_RETURN_EVENT(PlayerActionPreBombEvent, player);
             Player_SetupArwingShot(player, shot, 0.0f, 0.0f, PLAYERSHOT_LOCK_ON, 50.0f);
@@ -1231,7 +1288,8 @@ void Aquas_BlueMarineLaser(Player* player) {
     s32 i;
 
     CALL_CANCELLABLE_EVENT(PlayerActionPreShootEvent, player, gLaserStrength[gPlayerNum]) {
-        for (i = 0; i < 3; i++) {
+        int first = Play_GetPlayerCount() >= 2 ? player->num * 3 : 0;
+        for (i = first; i < first + 3; i++) {
             if (gPlayerShots[i].obj.status == SHOT_FREE) {
                 Player_SetupArwingShot(player, &gPlayerShots[i], 0.0f, -10.0f, PLAYERSHOT_SINGLE_LASER, 120.0f);
                 if (gLaserStrength[gPlayerNum] == LASERS_SINGLE) {
@@ -1243,11 +1301,11 @@ void Aquas_BlueMarineLaser(Player* player) {
             }
         }
 
-        CALL_EVENT(PlayerActionPostShootEvent, player, &gPlayerShots[i]);
+        if (i < first + 3) { CALL_EVENT(PlayerActionPostShootEvent, player, &gPlayerShots[i]); }
     }
 }
 
-void Aquas_BlueMarineShoot(Player* player) {
+static void Aquas_BlueMarineShootNative(Player* player) {
     s32 temp;
     s32 i;
     f32 tempy1;
@@ -1259,7 +1317,8 @@ void Aquas_BlueMarineShoot(Player* player) {
     Vec3f sp5C;
     Actor* actor;
 
-    if ((gPlayerShots[D_i3_801C4190[5] - 1].obj.status == SHOT_FREE) && (D_i3_801C4190[5] != 0)) {
+    if ((D_i3_801C4190[5] > 0) && (D_i3_801C4190[5] <= ARRAY_COUNT(gPlayerShots)) &&
+        (gPlayerShots[D_i3_801C4190[5] - 1].obj.status == SHOT_FREE)) {
         D_i3_801C41B8[21] = D_i3_801C41B8[22] = D_i3_801C41B8[23] = 0.0f;
         D_i3_801C4190[5] = D_i3_801C4190[3] = 0;
     }
@@ -1328,7 +1387,8 @@ void Aquas_BlueMarineShoot(Player* player) {
         Aquas_801A9DE4(player);
     }
 
-    bool rapidFire = CVarGetInteger("gRapidFire", 0) == 1;
+    if (!CoopNetwork_OwnsPlayer(player->num)) return;
+    bool rapidFire = CoopNetwork_GameSetting("gRapidFire", 0) == 1;
 
     if (rapidFire) {
         if (gInputHold->button & A_BUTTON) {
@@ -1373,6 +1433,15 @@ void Aquas_BlueMarineShoot(Player* player) {
         }
         Math_SmoothStepToF(&gLight3Brightness, 0.2f, 1.0f, 0.04f, 0.001f);
     }
+}
+
+void Aquas_BlueMarineShoot(Player* player) {
+    if (Play_GetPlayerCount() == 1) { Aquas_BlueMarineShootNative(player); return; }
+    AquasAimState saved; Aquas_CopyAim(&saved, true);
+    int human = Aquas_AimHuman(player->num);
+    Aquas_CopyAim(&sAquasAim[human], false);
+    Aquas_BlueMarineShootNative(player);
+    Aquas_CopyAim(&sAquasAim[human], true); Aquas_CopyAim(&saved, false);
 }
 
 void Aquas_Effect366_Setup(Effect366* this, f32 xPos, f32 yPos, f32 zPos, f32 scale2, s32 state) {
@@ -1884,12 +1953,12 @@ void Aquas_Actor255_Draw(Actor255* this) {
         yRot = D_i3_801C27C0->rot.y;
 
         if (i >= 2) {
-            yRot = RAD_TO_DEG(Math_Atan2F(gPlayer[0].cam.eye.x - D_i3_801C27C0->pos.x,
-                                          gPlayer[0].cam.eye.z - (D_i3_801C27C0->pos.z + gPathProgress)));
-            xz = sqrtf(((gPlayer[0].cam.eye.z - (D_i3_801C27C0->pos.z + gPathProgress)) *
-                        (gPlayer[0].cam.eye.z - (D_i3_801C27C0->pos.z + gPathProgress))) +
-                       ((gPlayer[0].cam.eye.x - D_i3_801C27C0->pos.x) * (gPlayer[0].cam.eye.x - D_i3_801C27C0->pos.x)));
-            xRot = RAD_TO_DEG(-Math_Atan2F(gPlayer[0].cam.eye.y - D_i3_801C27C0->pos.y, xz));
+            yRot = RAD_TO_DEG(Math_Atan2F(gPlayer[gPlayerNum].cam.eye.x - D_i3_801C27C0->pos.x,
+                                          gPlayer[gPlayerNum].cam.eye.z - (D_i3_801C27C0->pos.z + gPathProgress)));
+            xz = sqrtf(((gPlayer[gPlayerNum].cam.eye.z - (D_i3_801C27C0->pos.z + gPathProgress)) *
+                        (gPlayer[gPlayerNum].cam.eye.z - (D_i3_801C27C0->pos.z + gPathProgress))) +
+                       ((gPlayer[gPlayerNum].cam.eye.x - D_i3_801C27C0->pos.x) * (gPlayer[gPlayerNum].cam.eye.x - D_i3_801C27C0->pos.x)));
+            xRot = RAD_TO_DEG(-Math_Atan2F(gPlayer[gPlayerNum].cam.eye.y - D_i3_801C27C0->pos.y, xz));
         }
 
         Aquas_801ADF7C(D_i3_801C27C0->pos.x, D_i3_801C27C0->pos.y, D_i3_801C27C0->pos.z, xRot, yRot,
@@ -4181,7 +4250,14 @@ void Aquas_AqAnglerFish_Draw(AqAnglerFish* this) {
     gDPSetPrimColor(gMasterDisp++, 0x00, 0x00, 255, 255, 255, (s32) this->iwork[12]);
     gDPSetEnvColor(gMasterDisp++, 127, 127, 0, (s32) this->iwork[12]);
     Matrix_SetGfxMtx(&gMasterDisp);
+#ifdef STARSHIP_RTX_PREVIEW
+    gDPNoOpTag(gMasterDisp++, GFX_OBSERVER_ENGINE_SOURCE(15000+this->index));
+    gDPNoOpTag(gMasterDisp++, GFX_OBSERVER_ENGINE_BEGIN);
+#endif
     gSPDisplayList(gMasterDisp++, aOrbDL);
+#ifdef STARSHIP_RTX_PREVIEW
+    gDPNoOpTag(gMasterDisp++, GFX_OBSERVER_EMISSION_END);
+#endif
     Matrix_Pop(&gGfxMatrix);
 }
 
@@ -6809,4 +6885,37 @@ void Aquas_Update360(Player* player) {
 
 void Aquas_801BEC8C(void* arg0) {
     /* Unimplemented */
+}
+
+// Serialize only the stage-owned numeric inputs consumed by native rendering.
+void Aquas_CoopPresentation(CoopStagePresentation* data) {
+    CoopGame_StageInts(data, sAqBacoonlimbTimers, ARRAY_COUNT(sAqBacoonlimbTimers));
+    CoopGame_StageInts(data, D_i3_801C42A0, 25);
+    CoopGame_StageFloats(data, D_i3_801C4308, 82);
+    for (int i = 0; i < ARRAY_COUNT(D_i3_801C27C8); i++) {
+        CoopGame_StageVectors(data, &D_i3_801C27C8[i].pos, 1);
+        CoopGame_StageVectors(data, &D_i3_801C27C8[i].rot, 1);
+    }
+}
+
+void Aquas_CoopAimTarget(int role, int* actor, int* actorId, int* bossPart, int* locked, float* point) {
+    AquasAimState* aim = &sAquasAim[Aquas_AimHuman(role)];
+    int target = aim->target[0];
+    *actor = target > 0 && target <= ARRAY_COUNT(gActors) ? target - 1 : -1;
+    *actorId = *actor >= 0 ? aim->target[1] : 0;
+    *bossPart = target == 777 ? aim->target[4] : 0;
+    *locked = aim->target[3] != 0;
+    memcpy(point, aim->aim, 3 * sizeof(float));
+}
+void Aquas_CoopTorpedoSpawned(int role, int slot, int actor, int actorId, int bossPart, int locked, const float* point) {
+    AquasAimState* aim = &sAquasAim[Aquas_AimHuman(role)];
+    aim->target[0] = 0; aim->target[1] = 0; aim->target[4] = 0;
+    if (actor >= 0 && actor < ARRAY_COUNT(gActors) && gActors[actor].obj.status == OBJ_ACTIVE && gActors[actor].obj.id == actorId) {
+        aim->target[0] = actor + 1; aim->target[1] = actorId;
+    } else if (bossPart >= 2 && bossPart < 200 && gBosses[0].obj.status != OBJ_FREE) {
+        aim->target[0] = 777; aim->target[4] = bossPart;
+    }
+    aim->target[3] = locked && aim->target[0] != 0;
+    aim->target[5] = slot + 1; memcpy(aim->aim, point, 3 * sizeof(float));
+    aim->torpedoTimer = 300; aim->torpedoSpeed = -100.0f; aim->torpedoScale = 0.1f;
 }

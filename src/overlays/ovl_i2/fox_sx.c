@@ -1,3 +1,4 @@
+#include "port/network/CoopNetwork.h"
 // #include "prevent_bss_reordering.h"
 #include "global.h"
 #include "assets/ast_sector_x.h"
@@ -1625,6 +1626,7 @@ void SectorX_LevelStart(Player* player) {
             Math_SmoothStepToF(D_ctx_80177A48, 1.0f, 1.0f, 0.01f, 0);
 
             if (player->csTimer == 0) {
+                if (Radio_DeferSceneHandoff(0)) return;
                 player->baseSpeed = gArwingSpeed;
                 AUDIO_PLAY_BGM(gBgmSeqId);
                 gLevelStartStatusScreenTimer = 80;
@@ -1802,6 +1804,7 @@ void SectorX_LevelComplete(Player* player) {
                 gFillScreenRed = gFillScreenGreen = gFillScreenBlue = 0;
                 gFillScreenAlphaTarget = 255;
                 if (gFillScreenAlpha == 255) {
+                    if (Radio_DeferSceneHandoff(1)) return;
                     player->state = PLAYERSTATE_NEXT;
                     gFadeoutType = 4;
                     player->csTimer = 0;
@@ -1815,6 +1818,7 @@ void SectorX_LevelComplete(Player* player) {
     switch (gCsFrameCount) {
         case 706:
             gShowLevelClearStatusScreen = true;
+            Radio_QueueScenePlayerMessage(1);
             break;
 
         case 906:
@@ -1991,4 +1995,9 @@ void SectorX_LevelComplete(Player* player) {
     player->yBob = -SIN_DEG(player->bobPhase) * 0.3f;
     player->rockPhase += 8.0f;
     player->rockAngle = SIN_DEG(player->rockPhase);
+}
+
+// Serialize only the stage-owned numeric inputs consumed by native rendering.
+void SectorX_CoopPresentation(CoopStagePresentation* data) {
+    CoopGame_StageInts(data, &D_i2_80195640, 1);
 }

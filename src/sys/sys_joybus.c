@@ -1,4 +1,6 @@
 #include "sys.h"
+extern void Player_MouseTurretInput(void);
+#include "port/network/CoopNetwork.h"
 
 OSContPad gControllerHold[4];
 OSContPad gControllerPress[4];
@@ -7,6 +9,7 @@ u32 gControllerLock;
 u8 gControllerRumbleEnabled[4];
 OSContPad sNextController[4];
 OSContPad sPrevController[4];
+static OSContPad sPhysicalLastController[4];
 OSContStatus sControllerStatus[4];
 OSPfs sControllerMotor[4];
 
@@ -68,8 +71,10 @@ void Controller_UpdateInput(void) {
     for (i = 0; i < 4; i++) {
         gControllerPlugged[i] = osContGetStatus(i);
         if ((gControllerPlugged[i] == 1) && (sNextController[i].err_no == 0)) {
-            sPrevController[i] = gControllerHold[i];
+            // The previous physical sample must survive virtual network port injection.
+            sPrevController[i] = sPhysicalLastController[i];
             gControllerHold[i] = sNextController[i];
+            sPhysicalLastController[i] = sNextController[i];
             gControllerPress[i].button =
                 (gControllerHold[i].button ^ sPrevController[i].button) & gControllerHold[i].button;
             Controller_AddDeadZone(i);
@@ -79,12 +84,13 @@ void Controller_UpdateInput(void) {
                     gControllerPress[i].stick_y = gControllerPress[i].err_no = 0;
         }
     }
+    Player_MouseTurretInput();
 }
 
 void Controller_ReadData(void) {
     s32 i;
 
-    if (gControllerLock != 0) {
+    if ((gControllerLock != 0) && !CoopNetwork_IsPlaying()) {
         gControllerLock--;
         for (i = 0; i < 4; i++) {
             sNextController[i].button = sNextController[i].stick_x = sNextController[i].stick_y =
@@ -93,6 +99,7 @@ void Controller_ReadData(void) {
     } else {
         osContStartReadData(&gSerialEventQueue);
         osContGetReadData(sNextController);
+        CoopGame_RemapSecondaryInput(sNextController);
     }
 }
 
@@ -106,6 +113,7 @@ bool Save_WriteData(void) {
 
 void Controller_Rumble(void) {
     s32 i;
+    if (CoopNetwork_IsPlaying()) CoopGame_MapRumble();
 
     for (i = 0; i < 4; i++) {
         if ((gControllerPlugged[i] != 0) && (sControllerStatus[i].err_no == 0)) {

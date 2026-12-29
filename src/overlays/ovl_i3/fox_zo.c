@@ -1,3 +1,4 @@
+#include "port/network/CoopNetwork.h"
 /*
  * File: fox_zo.c
  * System: Zoness
@@ -766,11 +767,13 @@ void Zoness_ZoDodora_Draw2(ZoDodora* this) {
         hitbox->y.offset = zoDodoraPosRots->pos.y - this->obj.pos.y;
         hitbox->x.offset = zoDodoraPosRots->pos.x - this->obj.pos.x;
 
-        Zoness_ZoDodora_DrawParts(zoDodoraPosRots->pos.x, zoDodoraPosRots->pos.y, zoDodoraPosRots->pos.z,
-                                  zoDodoraPosRots->rot.x, zoDodoraPosRots->rot.y, zoDodoraPosRots->rot.z,
+        PosRot drawPose = *zoDodoraPosRots;
+        bool replicaPose = Zoness_CoopDodoraDrawPose(this->index, i, &drawPose);
+        Zoness_ZoDodora_DrawParts(drawPose.pos.x, drawPose.pos.y, drawPose.pos.z,
+                                  drawPose.rot.x, drawPose.rot.y, drawPose.rot.z,
                                   sZoDodoraPartIdx[i], this->timer_0C6 % 2U);
 
-        if (gPlayState != PLAY_PAUSE) {
+        if (!replicaPose && gPlayState != PLAY_PAUSE) {
             Math_SmoothStepToF(&zoDodoraPosRots->pos.y, this->fwork[2], 1.0f, 10.0f, 0.0f);
         }
     }
@@ -1078,11 +1081,18 @@ void Zoness_ZoEnergyBall_Update(ZoEnergyBall* this) {
 
 void Zoness_ZoEnergyBall_Draw(ZoEnergyBall* this) {
     RCP_SetupDL_40();
+#ifdef STARSHIP_RTX_PREVIEW
+    gDPNoOpTag(gMasterDisp++,GFX_OBSERVER_ENGINE_SOURCE(11000+this->index));
+    gDPNoOpTag(gMasterDisp++,GFX_OBSERVER_ENGINE_BEGIN);
+#endif
     gSPDisplayList(gMasterDisp++, D_ZO_6019EB0);
     Matrix_RotateY(gGfxMatrix, this->fwork[0] * 0.7f * M_DTOR, MTXF_APPLY);
     Matrix_RotateX(gGfxMatrix, this->fwork[0] * M_DTOR, MTXF_APPLY);
     Matrix_SetGfxMtx(&gMasterDisp);
     gSPDisplayList(gMasterDisp++, D_ZO_6023D50);
+#ifdef STARSHIP_RTX_PREVIEW
+    gDPNoOpTag(gMasterDisp++,GFX_OBSERVER_EMISSION_END);
+#endif
 }
 
 void Zoness_ZoTroika_PostLimbDraw(s32 limbIndex, Vec3f* rot, void* thisx) {
@@ -4618,7 +4628,14 @@ void Zoness_ZoSearchLight_Draw(ZoSearchLight* this) {
         gDPSetPrimColor(gMasterDisp++, 0x00, 0x00, 255, 255, 255, 50);
         gDPSetEnvColor(gMasterDisp++, 255, 255, 127, 255);
     }
+#ifdef STARSHIP_RTX_PREVIEW
+    gDPNoOpTag(gMasterDisp++,GFX_OBSERVER_ENGINE_SOURCE(10000+this->index));
+    gDPNoOpTag(gMasterDisp++,GFX_OBSERVER_ENGINE_BEGIN);
+#endif
     gSPDisplayList(gMasterDisp++, D_ZO_60181E0);
+#ifdef STARSHIP_RTX_PREVIEW
+    gDPNoOpTag(gMasterDisp++,GFX_OBSERVER_EMISSION_END);
+#endif
 }
 
 void Zoness_ZoBarrier_Init(ZoBarrier* this) {
@@ -4753,6 +4770,7 @@ void Zoness_LevelStart(Player* player) {
             gControllerHold[gMainController].button = buttonSave;
 
             if (gCsFrameCount >= 270) {
+                if (Radio_DeferSceneHandoff(0)) return;
                 AUDIO_PLAY_BGM(NA_BGM_STAGE_ZO);
                 gLevelStartStatusScreenTimer = 80;
                 player->state = PLAYERSTATE_ACTIVE;
@@ -4941,6 +4959,7 @@ void Zoness_LevelComplete(Player* player) {
                 gFillScreenRed = gFillScreenGreen = gFillScreenBlue = 0;
                 gFillScreenAlphaStep = 8;
                 if (gFillScreenAlpha == 255) {
+                    if (Radio_DeferSceneHandoff(1)) return;
                     Audio_StopPlayerNoise(0);
                     Audio_FadeOutAll(10);
                     player->state = PLAYERSTATE_NEXT;
@@ -5014,6 +5033,7 @@ void Zoness_LevelComplete(Player* player) {
 
         case 906:
             gShowLevelClearStatusScreen = true;
+            Radio_QueueScenePlayerMessage(1);
             break;
 
         case 1106:
@@ -5132,3 +5152,110 @@ void Zoness_8019E5F0(ActorCutscene* this) {
     this->obj.rot.y = this->rot_0F4.y + 180.0f;
     this->obj.rot.z = -this->rot_0F4.z;
 }
+
+static PosRot sCoopDodoraParts[20];
+static int sCoopDodoraActor = -1;
+
+// Serialize only the stage-owned numeric inputs consumed by native rendering.
+void Zoness_CoopPresentation(CoopStagePresentation* data) {
+    CoopGame_StageInts(data, sZoLimbTimers, ARRAY_COUNT(sZoLimbTimers));
+    CoopGame_StageInts(data, sZoSwork, ARRAY_COUNT(sZoSwork));
+    CoopGame_StageFloats(data, sZoFwork, ARRAY_COUNT(sZoFwork));
+    if (data->mode == 0 && !CoopNetwork_IsClient()) {
+        sCoopDodoraActor = -1;
+        for (int i = 0; i < ARRAY_COUNT(gActors); i++) {
+            Actor* actor = &gActors[i];
+            if (gZoDodoraPosRots && actor->obj.status && actor->obj.id == OBJ_ACTOR_ZO_DODORA &&
+                actor->counter_04E >= 0 && actor->counter_04E < 200) {
+                sCoopDodoraActor = i;
+                for (int part = 0; part < 20; part++) {
+                    sCoopDodoraParts[part] = gZoDodoraPosRots[(D_i3_801BF56C[part] + actor->counter_04E) % 200];
+                }
+                break; // Native Zoness owns a single Dodora history bank.
+            }
+        }
+    }
+    CoopGame_StageInts(data, &sCoopDodoraActor, 1);
+    for (int i = 0; i < 20; i++) {
+        CoopGame_StageVectors(data, &sCoopDodoraParts[i].pos, 1);
+        CoopGame_StageAngles(data, &sCoopDodoraParts[i].rot.x, 3);
+    }
+}
+
+bool Zoness_CoopDodoraDrawPose(int actor, int part, void* pose) {
+    if (!CoopNetwork_IsClient() || gCurrentLevel != LEVEL_ZONESS || actor != sCoopDodoraActor ||
+        actor < 0 || actor >= ARRAY_COUNT(gActors) || part < 0 || part >= 20 ||
+        (!gActors[actor].obj.status || gActors[actor].obj.id != OBJ_ACTOR_ZO_DODORA)) return false;
+    *(PosRot*) pose = sCoopDodoraParts[part];
+    return true;
+}
+
+// Animation phase is selected by host state, not by each received animation frame.
+static int Zoness_CoopAnimationPhase(const Actor* actor) {
+    if (actor->obj.id == OBJ_ACTOR_EVENT) {
+        if (actor->eventType == EVID_ZO_BIRD) return actor->timer_0C4 != 0;
+        if (actor->eventType == EVID_FIREBIRD) return 0;
+        return -1;
+    }
+    switch (actor->obj.id) {
+        case OBJ_ACTOR_ZO_BIRD: case OBJ_ACTOR_ZO_Z_GULL: return 0;
+        case OBJ_ACTOR_ZO_FISH: return actor->state * 4 + (actor->timer_0BC == 0);
+        case OBJ_ACTOR_ZO_SHRIMP: return actor->state * 4 + (actor->vel.y <= 0.0f);
+        case OBJ_ACTOR_ZO_TROIKA: return actor->state * 4 + (actor->animFrame >= 51);
+        case OBJ_ACTOR_ZO_OBNEMA: return actor->state * 4 + (actor->state == 1 && actor->timer_0BC != 0);
+        default: return -1;
+    }
+}
+int Zoness_CoopAnimationStart(const void* ptr) {
+    const Actor* actor = ptr;
+    if (gCurrentLevel != LEVEL_ZONESS || Zoness_CoopAnimationPhase(actor) < 0) return actor->animFrame;
+    switch (actor->obj.id) {
+        case OBJ_ACTOR_ZO_FISH: return actor->state == 2 && !actor->timer_0BC ? MAX(0, Animation_GetFrameCount(&D_ZO_601AA48) - 1) : 0;
+        case OBJ_ACTOR_ZO_SHRIMP: return actor->vel.y <= 0.0f ? 17 : 0;
+        case OBJ_ACTOR_ZO_TROIKA: return actor->animFrame >= 51 ? 51 : actor->state == 2 || actor->state == 3 ? 25 : 0;
+        case OBJ_ACTOR_ZO_OBNEMA: return actor->state == 2 ? 5 : 0;
+        default: return 0;
+    }
+}
+void Zoness_CoopPreserveAnimation(void* nextPtr, const void* currentPtr) {
+    Actor* next = nextPtr; const Actor* current = currentPtr;
+    if (gCurrentLevel == LEVEL_ZONESS && next->obj.status && current->obj.status &&
+        next->obj.id == current->obj.id && (next->obj.id != OBJ_ACTOR_EVENT || next->eventType == current->eventType) &&
+        Zoness_CoopAnimationPhase(next) >= 0 &&
+        Zoness_CoopAnimationPhase(next) == Zoness_CoopAnimationPhase(current)) next->animFrame = current->animFrame;
+}
+void Zoness_CoopAdvanceAnimation(void* ptr) {
+    Actor* actor = ptr; int count = 0, end = 0;
+    if (!actor->obj.status) return;
+    switch (actor->obj.id) {
+        case OBJ_ACTOR_EVENT:
+            if (actor->eventType == EVID_ZO_BIRD && !actor->timer_0C4) count = Animation_GetFrameCount(&aZoBirdAnim);
+            else if (actor->eventType == EVID_FIREBIRD) count = Animation_GetFrameCount(&aFirebirdAnim);
+            else return;
+            break;
+        case OBJ_ACTOR_ZO_BIRD: count = Animation_GetFrameCount(&aZoBirdAnim); break;
+        case OBJ_ACTOR_ZO_Z_GULL: count = Animation_GetFrameCount(&aFirebirdAnim); break;
+        case OBJ_ACTOR_ZO_FISH:
+            if (actor->state != 2) return;
+            if (!actor->timer_0BC) { if (actor->animFrame > 0) actor->animFrame--; return; }
+            end = Animation_GetFrameCount(&D_ZO_601AA48) - 1; break;
+        case OBJ_ACTOR_ZO_SHRIMP:
+            if (actor->state != 1) return;
+            end = actor->vel.y > 0.0f ? 17 : Animation_GetFrameCount(&D_ZO_6021ABC) - 1; break;
+        case OBJ_ACTOR_ZO_TROIKA:
+            if (actor->state == 1) end = actor->animFrame < 51 ? 25 : MIN(64, Animation_GetFrameCount(&D_ZO_60195EC) - 1);
+            else if (actor->state == 3) end = 51;
+            else return;
+            break;
+        case OBJ_ACTOR_ZO_OBNEMA:
+            if (actor->state == 1 && !actor->timer_0BC) end = 5;
+            else if (actor->state == 2) end = Animation_GetFrameCount(&D_ZO_601AFB8) - 1;
+            else return;
+            break;
+        default: return;
+    }
+    if (count > 0) actor->animFrame = (actor->animFrame + 1) % count;
+    else if (actor->animFrame < end) actor->animFrame++;
+}
+
+void Zoness_CoopResetPresentation(void) { sCoopDodoraActor = -1; }

@@ -441,7 +441,7 @@ void Background_DrawPartialStarfield(s32 yMin, s32 yMax) { // Stars that are in 
 
         // Check if the star is within the visible screen area
         if ((vx >= 0) && (vx < currentScreenWidth) && (yMin < vy) && (vy < yMax)) {
-            
+
             FrameInterpolation_RecordOpenChild("PartialStarfield", i);
             // Translate to (vx, vy) in ortho coordinates
             Matrix_Push(&gGfxMatrix);
@@ -510,6 +510,9 @@ void Background_DrawBackdrop(void) {
     }
     levelId = gCurrentLevel;
 
+#ifdef STARSHIP_RTX_PREVIEW
+    gDPNoOpTag(gMasterDisp++, GFX_OBSERVER_SKY_BEGIN);
+#endif
     Matrix_Push(&gGfxMatrix);
 
     if (gFovYMode == 2) {
@@ -724,7 +727,7 @@ void Background_DrawBackdrop(void) {
                             Matrix_Translate(gGfxMatrix, 0.0f, 0.0f, -290.0f, MTXF_APPLY);
                             Matrix_Push(&gGfxMatrix);
                             Matrix_Scale(gGfxMatrix, 11.0f, 11.0f, 1.0f, MTXF_APPLY);
-                            Matrix_RotateZ(gGfxMatrix, (gPlayer[0].camRoll + (gGameFrameCount * 1.5f)) * M_DTOR,
+                            Matrix_RotateZ(gGfxMatrix, (gPlayer[gPlayerNum].camRoll + (gGameFrameCount * 1.5f)) * M_DTOR,
                                            MTXF_APPLY);
                             Matrix_SetGfxMtx(&gMasterDisp);
                             gSPDisplayList(gMasterDisp++, D_ANDROSS_C039208);
@@ -732,7 +735,7 @@ void Background_DrawBackdrop(void) {
                             if (gDrawBackdrop != 5) {
                                 Matrix_Push(&gGfxMatrix);
                                 Matrix_Scale(gGfxMatrix, 10.0f, 10.0f, 1.0f, MTXF_APPLY);
-                                Matrix_RotateZ(gGfxMatrix, (gPlayer[0].camRoll + (gGameFrameCount * -1.3f)) * M_DTOR,
+                                Matrix_RotateZ(gGfxMatrix, (gPlayer[gPlayerNum].camRoll + (gGameFrameCount * -1.3f)) * M_DTOR,
                                                MTXF_APPLY);
                                 Matrix_SetGfxMtx(&gMasterDisp);
                                 gSPDisplayList(gMasterDisp++, D_ANDROSS_C039208);
@@ -792,18 +795,18 @@ void Background_DrawBackdrop(void) {
 
                     if ((gCurrentLevel == LEVEL_TITANIA) && (gPlayer[0].state == PLAYERSTATE_LEVEL_INTRO) &&
                         (gPlayer[0].csState < 3)) {
-                        D_bg_8015F968 += __sinf(gPlayer[0].camYaw) * 20.0f;
+                        D_bg_8015F968 += __sinf(gPlayer[gPlayerNum].camYaw) * 20.0f;
                         sp13C += D_bg_8015F968;
                     }
                     if ((gCurrentLevel == LEVEL_SOLAR) && (gPlayer[0].state == PLAYERSTATE_LEVEL_INTRO) &&
-                        (gPlayer[0].csState >= 2) && (gPlayer[0].cam.eye.z <= -1900.0f)) {
-                        D_bg_8015F968 = __sinf(gPlayer[0].camPitch) * 7000.0f;
+                        (gPlayer[0].csState >= 2) && (gPlayer[gPlayerNum].cam.eye.z <= -1900.0f)) {
+                        D_bg_8015F968 = __sinf(gPlayer[gPlayerNum].camPitch) * 7000.0f;
                         bgYpos -= fabsf(D_bg_8015F968);
                     }
 
                     sp13C = Math_ModF(sp13C, 7280.0f);
 
-                    f32 corneriaCamYawDeg = Math_RadToDeg(gPlayer[0].camYaw);
+                    f32 corneriaCamYawDeg = Math_RadToDeg(gPlayer[gPlayerNum].camYaw);
                     if (gLevelMode == LEVELMODE_ON_RAILS) {
                         if (corneriaCamYawDeg < 180.0f) {
                             sp13C = -(7280.0f - sp13C);
@@ -866,8 +869,8 @@ void Background_DrawBackdrop(void) {
         case LEVELTYPE_SPACE:
             if (gPlayer[0].state != PLAYERSTATE_ENTER_WARP_ZONE) {
                 Matrix_Push(&gGfxMatrix);
-                camYawDeg = Math_RadToDeg(gPlayer[0].camYaw);
-                sp130 = Math_RadToDeg(gPlayer[0].camPitch);
+                camYawDeg = Math_RadToDeg(gPlayer[gPlayerNum].camYaw);
+                sp130 = Math_RadToDeg(gPlayer[gPlayerNum].camPitch);
                 if (((camYawDeg < 110.0f) || (camYawDeg > 260.0f)) && ((sp130 < 40.0f) || (sp130 > 325.0f))) {
                     RCP_SetupDL_36();
                     bgXpos = gStarfieldX; /* @port. Range: 0.0f - 960.0f */
@@ -1063,6 +1066,9 @@ void Background_DrawBackdrop(void) {
             }
             break;
     }
+#ifdef STARSHIP_RTX_PREVIEW
+    gDPNoOpTag(gMasterDisp++, GFX_OBSERVER_SKY_END);
+#endif
     Matrix_Pop(&gGfxMatrix);
 }
 
@@ -1117,6 +1123,9 @@ void Background_DrawSun(void) {
         }
     }
     if (gPlayerGlareAlphas[gPlayerNum] != 0) {
+#ifdef STARSHIP_RTX_PREVIEW
+        gDPNoOpTag(gMasterDisp++, GFX_OBSERVER_SUN_BEGIN);
+#endif
         Matrix_Push(&gGfxMatrix);
         Matrix_RotateZ(gGfxMatrix, gPlayer[gPlayerNum].camRoll * M_DTOR, MTXF_APPLY);
         Matrix_Translate(gGfxMatrix, gSunViewX, gSunViewY, -200.0f, MTXF_APPLY);
@@ -1143,6 +1152,9 @@ void Background_DrawSun(void) {
 
             FrameInterpolation_RecordCloseChild();
         }
+#ifdef STARSHIP_RTX_PREVIEW
+        gDPNoOpTag(gMasterDisp++, GFX_OBSERVER_SUN_END);
+#endif
         Matrix_Pop(&gGfxMatrix);
     }
 }
@@ -1318,6 +1330,10 @@ void AllRangeGround_Draw(void) {
 }
 
 void Background_DrawGround(void) {
+#ifdef STARSHIP_RTX_PREVIEW
+    gDPNoOpTag(gMasterDisp++, GFX_OBSERVER_GROUND_BEGIN);
+#endif
+
     f32 sp1D4;
     s32 i;
     u32 temp_fv0;
@@ -1327,12 +1343,20 @@ void Background_DrawGround(void) {
     f32 temp_fv1;
     f32 temp_fa0;
 
-    if ((gCurrentLevel != LEVEL_VENOM_2) && ((gPlayer[0].cam.eye.y > 4000.0f) || !gDrawGround)) {
-        return;
+    if ((gCurrentLevel != LEVEL_VENOM_2) && ((gPlayer[gPlayerNum].cam.eye.y > 4000.0f) || !gDrawGround)) {
+
+#ifdef STARSHIP_RTX_PREVIEW
+    gDPNoOpTag(gMasterDisp++, GFX_OBSERVER_GROUND_END);
+#endif
+    return;
     }
     if ((gCurrentLevel == LEVEL_BOLSE) && gBolseDynamicGround) {
         Bolse_DrawDynamicGround();
-        return;
+
+#ifdef STARSHIP_RTX_PREVIEW
+    gDPNoOpTag(gMasterDisp++, GFX_OBSERVER_GROUND_END);
+#endif
+    return;
     }
 
     sp1D4 = 0.0f;
@@ -2256,6 +2280,10 @@ void Background_DrawGround(void) {
     Matrix_Pop(&gGfxMatrix);
 
     FrameInterpolation_RecordCloseChild();
+
+#ifdef STARSHIP_RTX_PREVIEW
+    gDPNoOpTag(gMasterDisp++, GFX_OBSERVER_GROUND_END);
+#endif
 }
 
 // Unused. Early water implementation in Aquas?

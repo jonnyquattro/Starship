@@ -1,3 +1,4 @@
+#include "port/network/CoopNetwork.h"
 /*
  * File: fox_a6.c
  * System: Area 6
@@ -1871,7 +1872,13 @@ void Area6_8018C0D0(f32* arg0, f32 arg1, Vec3f* arg2, f32 arg3, s32 arg4) {
             gDPSetPrimColor(gMasterDisp++, 0x00, 0x00, (s32) D_i3_801C22F0.r[arg4], (s32) D_i3_801C22F0.g[arg4],
                             (s32) D_i3_801C22F0.b[arg4], 255);
             gDPSetEnvColor(gMasterDisp++, 255, 0, 0, 255);
+#ifdef STARSHIP_RTX_PREVIEW
+            gDPNoOpTag(gMasterDisp++, GFX_OBSERVER_LASER_SOURCE(9120 + arg4));
+#endif
             gSPDisplayList(gMasterDisp++, aOrbDL);
+#ifdef STARSHIP_RTX_PREVIEW
+            gDPNoOpTag(gMasterDisp++, GFX_OBSERVER_EMISSION_END);
+#endif
             Matrix_MultVec3f(gCalcMatrix, &spB0, arg2);
         } else {
             RCP_SetupDL(&gMasterDisp, SETUPDL_47);
@@ -1953,7 +1960,7 @@ void Area6_A6Gorgon_Draw(A6Gorgon* this) {
 
         if (this->scale >= 1.0f) {
             for (i = 0; i < 3; i++) {
-                if ((this->swork[A6_SWK_33 + i] == 0) && (this->state != 3) && (D_i3_801C2250[A6_BSS_2_0 + i] == 0) &&
+                if (!CoopNetwork_IsClient() && (this->swork[A6_SWK_33 + i] == 0) && (this->state != 3) && (D_i3_801C2250[A6_BSS_2_0 + i] == 0) &&
                     ((gGameFrameCount % 4) == 0) && (this->swork[A6_SWK_27 + i] != 0) && (gPlayState != 100)) {
                     Matrix_RotateY(gCalcMatrix, this->obj.rot.y * M_DTOR, MTXF_NEW);
                     Matrix_RotateX(gCalcMatrix, this->obj.rot.x * M_DTOR, MTXF_APPLY);
@@ -2488,6 +2495,7 @@ void Area6_LevelStart(Player* player) {
             }
 
             if (gCsFrameCount == 540) {
+                if (Radio_DeferSceneHandoff(0)) return;
                 gLoadLevelObjects = 1;
                 gLevelStartStatusScreenTimer = 50;
                 player->pos.x = 0.0f;
@@ -2563,6 +2571,7 @@ void Area6_LevelStart(Player* player) {
 
         case 360:
             Radio_PlayMessage(gMsg_ID_7011, RCID_FALCO);
+                Radio_QueueScenePlayerMessage(0);
             break;
 
         case 430:
@@ -2904,7 +2913,10 @@ void Area6_LevelComplete(Player* player) {
                 gFillScreenAlphaTarget = 255;
                 gFillScreenAlphaStep = 8;
 
-                if (gFillScreenAlpha == 255) {
+                // This route bypasses PLAYERSTATE_NEXT. The client waits for
+                // the host's new scene metadata instead of leaving on its own clock.
+                if (gFillScreenAlpha == 255 && !CoopNetwork_IsClient()) {
+                    if (Radio_DeferSceneHandoff(1)) return;
                     gLeveLClearStatus[LEVEL_AREA_6] = Play_CheckMedalStatus(300) + 1;
 
                     for (i = TEAM_ID_FALCO; i < TEAM_ID_MAX; i++) {
@@ -2957,6 +2969,7 @@ void Area6_LevelComplete(Player* player) {
 
         case 940:
             Radio_PlayMessage(gMsg_ID_7093, RCID_FOX);
+                Radio_QueueScenePlayerMessage(1);
             break;
 
         case 1070:
@@ -3014,4 +3027,21 @@ void Area6_LevelComplete(Player* player) {
     Math_SmoothStepToF(&player->cam.at.x, gCsCamAtX, D_ctx_80177A48[0], 50000.0f, 0.0001f);
     Math_SmoothStepToF(&player->cam.at.y, gCsCamAtY, D_ctx_80177A48[0], 50000.0f, 0.0001f);
     Math_SmoothStepToF(&player->cam.at.z, gCsCamAtZ, D_ctx_80177A48[0], 50000.0f, 0.0001f);
+}
+
+// Serialize only the stage-owned numeric inputs consumed by native rendering.
+void Area6_CoopPresentation(CoopStagePresentation* data) {
+    CoopGame_StageInts(data, D_i3_801C2250, ARRAY_COUNT(D_i3_801C2250));
+    CoopGame_StageFloats(data, D_i3_801C22F0.r, 3);
+    CoopGame_StageFloats(data, D_i3_801C22F0.g, 3);
+    CoopGame_StageFloats(data, D_i3_801C22F0.b, 3);
+    CoopGame_StageFloats(data, &D_i3_801C22F0.unk_24, 1);
+    CoopGame_StageFloats(data, D_i3_801C22F0.unk_28, 3);
+    CoopGame_StageAngles(data, &D_i3_801C22F0.unk_34, 1);
+    CoopGame_StageAngles(data, &D_i3_801BED70[0].x, 12 * 3);
+    CoopGame_StageAngles(data, &D_i3_801BEEF0[0].x, 12 * 3);
+    CoopGame_StageAngles(data, &D_i3_801BF070[0].x, 12 * 3);
+    CoopGame_StageFloats(data, D_i3_801BF1F0, 12);
+    CoopGame_StageFloats(data, D_i3_801BF220, 12);
+    CoopGame_StageFloats(data, D_i3_801BF250, 12);
 }

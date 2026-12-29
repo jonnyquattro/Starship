@@ -1,3 +1,4 @@
+#include "port/network/CoopNetwork.h"
 
 // #include "prevent_bss_reordering.h"
 #include "global.h"
@@ -602,7 +603,7 @@ void Andross_80189098(AndBrain* this) {
 
 void Andross_80189214(void) {
     s32 i;
-    Player* player = &gPlayer[0];
+    Player* player;
 
     Play_ClearObjectData();
 
@@ -611,24 +612,31 @@ void Andross_80189214(void) {
     }
 
     gLevelMode = LEVELMODE_ON_RAILS;
-    player->wingPosition = 0;
-    gPlayer[0].pos.x = 0.0f;
-    player->cam.eye.z = 400.0f;
-    player->cam.at.z = player->cam.eye.z - 1000.0f;
-    player->unk_148 = player->unk_14C = 0.74f;
-    player->cam.eye.y = player->pos.y * player->unk_14C + 10.0f;
-    player->cam.eye.x = player->pos.x * player->unk_148;
+    gChangeTo360 = false;
     gObjectLoadIndex = 0;
-    // FAKE
-    if (1) {}
-    player->cam.at.x = 0.0f;
-    player->cam.at.y = 0.0f;
-    player->yRot_114 = 0.0f;
-    player->zPath = 0.0f;
     gPathProgress = 0.0f;
-    player->unk_018 = player->unk_014 = 1.0f;
-    player->pos.z = player->trueZpos = -player->zPath;
-    Camera_UpdateArwingOnRails(player);
+    for (s32 role = 0; role < Play_GetPlayerCount(); role++) {
+        player = &gPlayer[role];
+        player->wingPosition = 0;
+        player->pos.x = role == 0 ? 0.0f : 180.0f;
+        player->cam.eye.z = 400.0f;
+        player->cam.at.z = player->cam.eye.z - 1000.0f;
+        player->unk_148 = player->unk_14C = 0.74f;
+        player->cam.eye.y = player->pos.y * player->unk_14C + 10.0f;
+        player->cam.eye.x = player->pos.x * player->unk_148;
+
+        player->cam.at.x = 0.0f;
+        player->cam.at.y = 0.0f;
+        player->yRot_114 = 0.0f;
+        player->zPath = 0.0f;
+        player->unk_018 = player->unk_014 = 1.0f;
+        player->pos.z = player->trueZpos = -player->zPath;
+        player->camDist = player->boostSpeed = 0.0f;
+        player->rot = (Vec3f) { 0 };
+        player->xRot_120 = player->zRotBank = player->zRotBarrelRoll = player->aerobaticPitch = 0.0f;
+        player->somersault = false;
+        Camera_UpdateArwingOnRails(player);
+    }
 }
 
 void Andross_AndBossTimer_Update(AndBossTimer* this) {
@@ -1098,6 +1106,7 @@ void Andross_AndBrain_Update(AndBrain* this) {
                     Andross_80187C5C();
                     gPlayer[0].unk_014 = 1.0f;
                     Camera_Update360(gPlayer, true);
+                    Play_CoopEnterAndrossEscape(false);
                     Audio_StartPlayerNoise(0);
                     AUDIO_PLAY_BGM(gBossBgms[gCurrentLevel]);
                     AUDIO_PLAY_SFX(NA_SE_OB_ROUTE_EXPLOSION1, gDefaultSfxSource, 0);
@@ -3338,7 +3347,14 @@ bool Andross_801917F0(s32 limbIndex, Gfx** dList, Vec3f* pos, Vec3f* rot, void* 
                 Matrix_RotateY(gGfxMatrix, D_i6_801A67EC * M_DTOR, MTXF_APPLY);
                 Matrix_RotateX(gGfxMatrix, D_i6_801A67E8 * M_DTOR, MTXF_APPLY);
                 Matrix_SetGfxMtx(&gMasterDisp);
+#ifdef STARSHIP_RTX_PREVIEW
+                gDPNoOpTag(gMasterDisp++, GFX_OBSERVER_ENGINE_SOURCE(16000+limbIndex));
+                gDPNoOpTag(gMasterDisp++, GFX_OBSERVER_ENGINE_BEGIN);
+#endif
                 gSPDisplayList(gMasterDisp++, D_ANDROSS_C022520);
+#ifdef STARSHIP_RTX_PREVIEW
+                gDPNoOpTag(gMasterDisp++, GFX_OBSERVER_EMISSION_END);
+#endif
                 Matrix_Pop(&gGfxMatrix);
                 Matrix_Pop(&gCalcMatrix);
             }
@@ -3381,7 +3397,14 @@ bool Andross_801917F0(s32 limbIndex, Gfx** dList, Vec3f* pos, Vec3f* rot, void* 
                 Matrix_RotateY(gGfxMatrix, D_i6_801A67D4 * M_DTOR, MTXF_APPLY);
                 Matrix_RotateX(gGfxMatrix, D_i6_801A67D0 * M_DTOR, MTXF_APPLY);
                 Matrix_SetGfxMtx(&gMasterDisp);
+#ifdef STARSHIP_RTX_PREVIEW
+                gDPNoOpTag(gMasterDisp++, GFX_OBSERVER_ENGINE_SOURCE(16000+limbIndex));
+                gDPNoOpTag(gMasterDisp++, GFX_OBSERVER_ENGINE_BEGIN);
+#endif
                 gSPDisplayList(gMasterDisp++, D_ANDROSS_C022520);
+#ifdef STARSHIP_RTX_PREVIEW
+                gDPNoOpTag(gMasterDisp++, GFX_OBSERVER_EMISSION_END);
+#endif
                 Matrix_Pop(&gGfxMatrix);
                 Matrix_Pop(&gCalcMatrix);
             }
@@ -3405,7 +3428,14 @@ bool Andross_801917F0(s32 limbIndex, Gfx** dList, Vec3f* pos, Vec3f* rot, void* 
         Display_SetSecondLight(&sp88);
         Matrix_Mult(gGfxMatrix, gCalcMatrix, MTXF_APPLY);
         Matrix_SetGfxMtx(&gMasterDisp);
+#ifdef STARSHIP_RTX_PREVIEW
+        bool robotEye=(gLevelPhase==0) && ((limbIndex==3 && this->swork[11]) || (limbIndex==4 && this->swork[12]));
+        if(robotEye){gDPNoOpTag(gMasterDisp++, GFX_OBSERVER_ENGINE_SOURCE(20000+limbIndex));gDPNoOpTag(gMasterDisp++, GFX_OBSERVER_ENGINE_BEGIN);}
+#endif
         gSPDisplayList(gMasterDisp++, *dList);
+#ifdef STARSHIP_RTX_PREVIEW
+        if(robotEye)gDPNoOpTag(gMasterDisp++, GFX_OBSERVER_EMISSION_END);
+#endif
     }
     Matrix_Pop(&gCalcMatrix);
     return true;
@@ -3525,7 +3555,14 @@ void Andross_AndAndross_Draw(AndAndross* this) {
                     Matrix_Scale(gGfxMatrix, 1.1f, 1.1f, 1.1f, MTXF_APPLY);
                 }
                 Matrix_SetGfxMtx(&gMasterDisp);
+#ifdef STARSHIP_RTX_PREVIEW
+                gDPNoOpTag(gMasterDisp++, GFX_OBSERVER_ENGINE_SOURCE(19000+this->index));
+                gDPNoOpTag(gMasterDisp++, GFX_OBSERVER_ENGINE_BEGIN);
+#endif
                 gSPDisplayList(gMasterDisp++, aOrbDL);
+#ifdef STARSHIP_RTX_PREVIEW
+                gDPNoOpTag(gMasterDisp++, GFX_OBSERVER_EMISSION_END);
+#endif
                 Matrix_Pop(&gGfxMatrix);
             }
 
@@ -3546,7 +3583,14 @@ void Andross_AndAndross_Draw(AndAndross* this) {
             Matrix_Scale(gGfxMatrix, 0.3f, 1.0f, 1.0f, MTXF_APPLY);
             Matrix_Translate(gGfxMatrix, 0.0f, 0.0f, 200.0f, MTXF_APPLY);
             Matrix_SetGfxMtx(&gMasterDisp);
+#ifdef STARSHIP_RTX_PREVIEW
+            gDPNoOpTag(gMasterDisp++, GFX_OBSERVER_ENGINE_SOURCE(19010+this->index));
+            gDPNoOpTag(gMasterDisp++, GFX_OBSERVER_ENGINE_BEGIN);
+#endif
             gSPDisplayList(gMasterDisp++, D_ANDROSS_C017440);
+#ifdef STARSHIP_RTX_PREVIEW
+            gDPNoOpTag(gMasterDisp++, GFX_OBSERVER_EMISSION_END);
+#endif
             Matrix_Pop(&gGfxMatrix);
             Matrix_Push(&gGfxMatrix);
             Matrix_RotateZ(gGfxMatrix, 120.0f * M_DTOR, MTXF_APPLY);
@@ -3554,7 +3598,14 @@ void Andross_AndAndross_Draw(AndAndross* this) {
             Matrix_Scale(gGfxMatrix, 0.3f, 1.0f, 1.0f, MTXF_APPLY);
             Matrix_Translate(gGfxMatrix, 0.0f, 0.0f, 200.0f, MTXF_APPLY);
             Matrix_SetGfxMtx(&gMasterDisp);
+#ifdef STARSHIP_RTX_PREVIEW
+            gDPNoOpTag(gMasterDisp++, GFX_OBSERVER_ENGINE_SOURCE(19020+this->index));
+            gDPNoOpTag(gMasterDisp++, GFX_OBSERVER_ENGINE_BEGIN);
+#endif
             gSPDisplayList(gMasterDisp++, D_ANDROSS_C017440);
+#ifdef STARSHIP_RTX_PREVIEW
+            gDPNoOpTag(gMasterDisp++, GFX_OBSERVER_EMISSION_END);
+#endif
             Matrix_Pop(&gGfxMatrix);
             Matrix_Push(&gGfxMatrix);
             Matrix_RotateZ(gGfxMatrix, 240.0f * M_DTOR, MTXF_APPLY);
@@ -3562,7 +3613,14 @@ void Andross_AndAndross_Draw(AndAndross* this) {
             Matrix_Scale(gGfxMatrix, 0.3f, 1.0f, 1.0f, MTXF_APPLY);
             Matrix_Translate(gGfxMatrix, 0.0f, 0.0f, 200.0f, MTXF_APPLY);
             Matrix_SetGfxMtx(&gMasterDisp);
+#ifdef STARSHIP_RTX_PREVIEW
+            gDPNoOpTag(gMasterDisp++, GFX_OBSERVER_ENGINE_SOURCE(19030+this->index));
+            gDPNoOpTag(gMasterDisp++, GFX_OBSERVER_ENGINE_BEGIN);
+#endif
             gSPDisplayList(gMasterDisp++, D_ANDROSS_C017440);
+#ifdef STARSHIP_RTX_PREVIEW
+            gDPNoOpTag(gMasterDisp++, GFX_OBSERVER_EMISSION_END);
+#endif
             Matrix_Pop(&gGfxMatrix);
         }
         Lights_SetOneLight(&gMasterDisp, gLight1x, gLight1y, gLight1z, gLight1R, gLight1G, gLight1B, gAmbientR,
@@ -3651,7 +3709,14 @@ void Andross_AndLaserEmitter_Draw(AndLaserEmitter* this) {
         RCP_SetupDL(&gMasterDisp, SETUPDL_67);
         gDPSetPrimColor(gMasterDisp++, 0x00, 0x00, 255, 255, 255, alpha);
         gDPSetEnvColor(gMasterDisp++, 255, 128, 128, alpha);
+#ifdef STARSHIP_RTX_PREVIEW
+        gDPNoOpTag(gMasterDisp++, GFX_OBSERVER_ENGINE_SOURCE(17000+this->index));
+        gDPNoOpTag(gMasterDisp++, GFX_OBSERVER_ENGINE_BEGIN);
+#endif
         gSPDisplayList(gMasterDisp++, aOrbDL);
+#ifdef STARSHIP_RTX_PREVIEW
+        gDPNoOpTag(gMasterDisp++, GFX_OBSERVER_EMISSION_END);
+#endif
     }
 }
 
@@ -4318,6 +4383,7 @@ void Andross_80193C4C(Player* player) {
                         break;
                     case 1050:
                         gShowLevelClearStatusScreen = true;
+                        Radio_QueueScenePlayerMessage(1);
                         break;
                     case 1250:
                         gShowLevelClearStatusScreen = false;
@@ -4344,6 +4410,7 @@ void Andross_80193C4C(Player* player) {
                         break;
                     case 1050:
                         gShowLevelClearStatusScreen = true;
+                        Radio_QueueScenePlayerMessage(1);
                         break;
                     case 1250:
                         gShowLevelClearStatusScreen = false;
@@ -4358,6 +4425,7 @@ void Andross_80193C4C(Player* player) {
                 gFillScreenRed = gFillScreenGreen = gFillScreenBlue = 0;
                 gFillScreenAlphaTarget = 255;
                 if (gFillScreenAlpha == 255) {
+                    if (Radio_DeferSceneHandoff(1)) return;
                     gNextGameState = GSTATE_ENDING;
                     D_ending_80196D00 = 0;
                     gLeveLClearStatus[LEVEL_VENOM_ANDROSS] = Play_CheckMedalStatus(200) + 1;
@@ -4385,12 +4453,14 @@ void Andross_80193C4C(Player* player) {
             player->vel.z = sp68.z;
             player->vel.y = sp68.y;
             if (player->csTimer == 0) {
+                if (Radio_DeferSceneHandoff(1)) return;
                 player->state = PLAYERSTATE_ACTIVE;
                 player->unk_014 = 0.2f;
                 player->unk_018 = 0.0f;
                 player->unk_01C = 0.05f;
                 gDrawBackdrop = 6;
                 gProjectFar = 12800.0f;
+                Play_CoopEnterAndrossEscape(true);
             }
 
             D_ctx_80177A48[0] = 1.0f;
@@ -4504,4 +4574,17 @@ void Andross_801961AC(void) {
     boss->obj.id = OBJ_BOSS_AND_BRAIN;
     Object_SetInfo(&boss->info, boss->obj.id);
     gCsFrameCount = 599;
+}
+
+// Serialize only the stage-owned numeric inputs consumed by native rendering.
+void Andross_CoopPresentation(CoopStagePresentation* data) {
+    // Boss simulation owns this fade; guests do not execute its update callback.
+    CoopGame_StageFloats(data, &gAndrossUnkAlpha, 1);
+    CoopGame_StageFloats(data, &D_i6_801A7F5C, 1);
+    CoopGame_StageFloats(data, &D_i6_801A7F64, 1);
+    CoopGame_StageFloats(data, &D_i6_801A7F6C, 1);
+    CoopGame_StageFloats(data, &D_i6_801A7F74, 1);
+    CoopGame_StageFloats(data, &D_i6_801A7F7C, 1);
+    CoopGame_StageFloats(data, &D_i6_801A8430, 1);
+    CoopGame_StageVectors(data, D_i6_801A7F80, 100);
 }

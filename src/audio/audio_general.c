@@ -4,6 +4,7 @@
 #include "audiothread_cmd.h"
 #include "audioseq_cmd.h"
 #include "port/Engine.h"
+#include "port/network/CoopNetwork.h"
 
 void Audio_SetModulationAndPlaySfx(f32* sfxSource, u32 sfxId, f32 freqMod);
 s32 Audio_GetCurrentVoice(void);
@@ -75,6 +76,7 @@ u8 sSfxRequestReadIndex = 0;
 u8 sSfxChannelLayout = SFXCHAN_0;
 u16 sChannelMuteFlags = 0;
 f32 gDefaultSfxSource[3] = { 0.0f, 0.0f, 0.0f };
+static f32 sLocalWeaponSfxSource[3];
 f32 gDefaultMod = 1.0f;
 s32 D_800C5D38 = 0; // unused. perhaps a default pan?
 s8 gDefaultReverb = 0;
@@ -1278,6 +1280,18 @@ void Audio_ClearBGMMute(u8 channelIndex) {
 }
 
 void Audio_PlaySfx(u32 sfxId, f32* sfxSource, u8 token, f32* freqMod, f32* volMod, s8* reverbAdd) {
+    if (!CoopGame_SharedSfx(sfxId, sfxSource, token, *freqMod, *volMod, *reverbAdd)) return;
+    if (CoopNetwork_IsPlaying() && gPlayer) {
+        switch (sfxId) {
+            case NA_SE_ARWING_SHOT: case NA_SE_ARWING_TWIN_LASER: case NA_SE_ARWING_TWIN_LASER2:
+            case NA_SE_TANK_SHOT: case NA_SE_LOCK_ON_LASER:
+                for (int role = 0; role < 4; role++) if (CoopNetwork_OwnsPlayer(role) &&
+                    (sfxSource == gPlayer[role].sfxSource || sfxSource == gPlayer[role].sfx.srcPos)) {
+                    sfxSource = sLocalWeaponSfxSource; break;
+                }
+                break;
+        }
+    }
     if (sSfxBankMuted[SFX_BANK_ALT(sfxId)] == 0) {
         SfxRequest* request = &sSfxRequests[sSfxRequestWriteIndex];
 
@@ -1486,6 +1500,9 @@ void Audio_ChooseActiveSfx(u8 bankId) {
                     entry->priority += (s32) (*entry->zPos * 6.0f);
                 }
             }
+            // Native importance favors upgraded/remote shots over a normal shot.
+            // Keep immediate local firing audible when several pilots shoot together.
+            if (CoopNetwork_IsPlaying() && entry->xPos == sLocalWeaponSfxSource) entry->priority = 0;
             if (SFX_RANGE(entry->sfxId) != 0) {
                 maxRangeSq = SQ(33000.0f) / SQ((s32) SFX_RANGE(entry->sfxId));
             } else {
@@ -2376,6 +2393,13 @@ u8* Audio_UpdateFrequencyAnalysis(void) {
 void Audio_StartPlayerNoise(u8 playerId) {
     u32 sfxId = NA_SE_NONE;
 
+    // The campaign player bank has three voices. Remote engine loops must not
+    // occupy all of them on a four-player client and starve its firing sounds.
+    if (CoopNetwork_IsPlaying() && !CoopNetwork_OwnsPlayer(playerId)) {
+        sPlayerNoise[playerId].form = FORM_NONE;
+        return;
+    }
+
     sPlayerNoise[playerId].form = gPlayer[playerId].sfx.form;
     Audio_ResetPlayerFreqMods();
     switch (sPlayerNoise[playerId].form) {
@@ -2399,6 +2423,11 @@ void Audio_StartPlayerNoise(u8 playerId) {
         Audio_PlaySfx(sfxId, gPlayer[playerId].sfx.srcPos, playerId, &sPlayerNoise[playerId].totalMod, &gDefaultMod,
                       &sPlayerNoise[playerId].reverbAdd);
     }
+}
+
+// Cutscene formation calls this each tick. Start once, preserving engine modulation.
+void Audio_KeepPlayerNoise(u8 playerId) {
+    if (sPlayerNoise[playerId].form == FORM_NONE) Audio_StartPlayerNoise(playerId);
 }
 
 void Audio_StopPlayerNoise(u8 playerId) {

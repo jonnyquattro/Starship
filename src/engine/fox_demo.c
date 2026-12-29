@@ -177,6 +177,7 @@ void Cutscene_WarpZoneComplete(Player* player) {
 
                 case 200:
                     gShowLevelClearStatusScreen = true;
+                    Radio_QueueScenePlayerMessage(1);
                     break;
 
                 case 400:
@@ -219,6 +220,7 @@ void Cutscene_WarpZoneComplete(Player* player) {
                     gFillScreenRed = gFillScreenGreen = gFillScreenBlue = 0;
                     gFillScreenAlphaStep = 8;
                     if (gFillScreenAlpha == 255) {
+                        if (Radio_DeferSceneHandoff(1)) return;
                         player->state = PLAYERSTATE_NEXT;
                         player->csTimer = 0;
                         gFadeoutType = 4;
@@ -578,6 +580,7 @@ void Cutscene_EnterWarpZone(Player* player) {
             }
 
             if (player->csTimer == 0) {
+                if (Radio_DeferSceneHandoff(0)) return;
                 gWarpZoneBgAlpha = 0.0f;
                 gStarWarpDistortion = 0.0f;
                 player->state = PLAYERSTATE_ACTIVE;
@@ -1264,6 +1267,7 @@ void Cutscene_CoComplete2(Player* player) {
             gCsCamAtZ += D_ctx_80177A48[9];
             player->draw = false;
             if (player->csTimer == 0) {
+                if (Radio_DeferSceneHandoff(1)) return;
                 player->state = PLAYERSTATE_NEXT;
                 player->csTimer = 0;
                 gFadeoutType = 4;
@@ -1276,6 +1280,7 @@ void Cutscene_CoComplete2(Player* player) {
     switch (gCsFrameCount) {
         case 961:
             gShowLevelClearStatusScreen = true;
+            Radio_QueueScenePlayerMessage(1);
             break;
 
         case 1161:
@@ -2677,7 +2682,7 @@ void ActorCutscene_Draw(ActorCutscene* this) {
             if (gPlayer[0].state == PLAYERSTATE_LEVEL_INTRO) {
                 Matrix_Push(&gGfxMatrix);
                 Matrix_RotateX(gGfxMatrix, 20.0f * M_DTOR, MTXF_APPLY);
-                Matrix_RotateY(gGfxMatrix, (gGameFrameCount * 0.5f) * M_DTOR, MTXF_APPLY);
+                Matrix_RotateY(gGfxMatrix, (gCsFrameCount * 0.5f) * M_DTOR, MTXF_APPLY);
                 Matrix_Scale(gGfxMatrix, 2.0f, 2.0f, 2.0f, MTXF_APPLY);
             } else {
                 Matrix_RotateX(gGfxMatrix, -10.0f * M_DTOR, MTXF_APPLY);

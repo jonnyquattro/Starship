@@ -5,6 +5,7 @@
  */
 
 #include "global.h"
+#include "port/network/CoopNetwork.h"
 #include "assets/ast_blue_marine.h"
 #include "assets/ast_arwing.h"
 #include "assets/ast_bg_space.h"
@@ -152,7 +153,7 @@ void BonusText_DrawAll(void) {
             Matrix_Push(&gGfxMatrix);
             BonusText_Draw(bonus);
             Matrix_Pop(&gGfxMatrix);
-            
+
             FrameInterpolation_RecordCloseChild();
         }
     }
@@ -469,7 +470,13 @@ void Effect_Effect346_Draw(Effect346* this) {
             tmp = temp_ft3 * 4.0f;
             gDPSetEnvColor(gMasterDisp++, D_800D173C[tmp + 0], D_800D173C[tmp + 1], D_800D173C[tmp + 2], 255);
             Graphics_SetScaleMtx(this->scale2);
-            gSPDisplayList(gMasterDisp++, aOrbDL);
+            #ifdef STARSHIP_RTX_PREVIEW
+                    gDPNoOpTag(gMasterDisp++, GFX_OBSERVER_LASER_SOURCE(this->index + 1000));
+#endif
+                    gSPDisplayList(gMasterDisp++, aOrbDL);
+#ifdef STARSHIP_RTX_PREVIEW
+                    gDPNoOpTag(gMasterDisp++, GFX_OBSERVER_EMISSION_END);
+#endif
             RCP_SetupDL(&gMasterDisp, SETUPDL_64);
             break;
     }
@@ -803,7 +810,13 @@ void Effect_Effect357_Draw(Effect357* this) {
                     gDPSetPrimColor(gMasterDisp++, 0, 0, 255, 255, 255, 255);
                     gDPSetEnvColor(gMasterDisp++, 255, 80, 0, 255);
                     Graphics_SetScaleMtx(this->scale1);
+                    #ifdef STARSHIP_RTX_PREVIEW
+                    gDPNoOpTag(gMasterDisp++, GFX_OBSERVER_LASER_SOURCE(this->index + 1000));
+#endif
                     gSPDisplayList(gMasterDisp++, aOrbDL);
+#ifdef STARSHIP_RTX_PREVIEW
+                    gDPNoOpTag(gMasterDisp++, GFX_OBSERVER_EMISSION_END);
+#endif
                     break;
 
                 case 11:
@@ -3135,7 +3148,13 @@ void Effect_Effect398_Draw(Effect398* this) {
             Matrix_RotateZ(gGfxMatrix, 30.0f * M_DTOR, MTXF_APPLY);
             Matrix_Scale(gGfxMatrix, 3.0f, 1.5f, 3.0f, MTXF_APPLY);
             Matrix_SetGfxMtx(&gMasterDisp);
-            gSPDisplayList(gMasterDisp++, aOrbDL);
+            #ifdef STARSHIP_RTX_PREVIEW
+                    gDPNoOpTag(gMasterDisp++, GFX_OBSERVER_LASER_SOURCE(this->index + 1000));
+#endif
+                    gSPDisplayList(gMasterDisp++, aOrbDL);
+#ifdef STARSHIP_RTX_PREVIEW
+                    gDPNoOpTag(gMasterDisp++, GFX_OBSERVER_EMISSION_END);
+#endif
             break;
     }
 }
@@ -3357,7 +3376,13 @@ void Effect_Effect394_Draw(Effect394* this) {
             gDPSetPrimColor(gMasterDisp++, 0, 0, 255, 255, 190, 255);
             gDPSetEnvColor(gMasterDisp++, 239, 15, 0, 255);
             Graphics_SetScaleMtx(this->scale2);
-            gSPDisplayList(gMasterDisp++, aOrbDL);
+            #ifdef STARSHIP_RTX_PREVIEW
+                    gDPNoOpTag(gMasterDisp++, GFX_OBSERVER_LASER_SOURCE(this->index + 1000));
+#endif
+                    gSPDisplayList(gMasterDisp++, aOrbDL);
+#ifdef STARSHIP_RTX_PREVIEW
+                    gDPNoOpTag(gMasterDisp++, GFX_OBSERVER_EMISSION_END);
+#endif
             break;
     }
 }
@@ -3438,7 +3463,16 @@ void func_effect_8008165C(Effect395* this, f32 xPos, f32 yPos, f32 zPos, f32 sca
 
         case 10:
             this->timer_50 = 10;
-            AUDIO_PLAY_SFX(NA_SE_EN_A6BOSS_BEAM, this->sfxSource, 4);
+            if (!CoopNetwork_IsClient()) {
+                // Register the allocated beam before the boss can begin retraction.
+                for (int slot = 0; slot < ARRAY_COUNT(gEffects); slot++) {
+                    if (this == &gEffects[slot]) {
+                        gBosses[0].swork[39] = slot;
+                        break;
+                    }
+                }
+                AUDIO_PLAY_SFX(NA_SE_EN_A6BOSS_BEAM, this->sfxSource, 4);
+            }
             break;
 
         case 11:
@@ -3717,6 +3751,17 @@ void Effect_Effect395_Update(Effect395* this) {
             break;
 
         case 8:
+            // The host owns charge completion, effect allocation and boss phases.
+            // Guests render replicated scale/state; they must not create another beam.
+            if (CoopNetwork_IsClient()) {
+                break;
+            }
+            if (gCurrentLevel != LEVEL_AREA_6 || gBosses[0].obj.id != OBJ_BOSS_A6_GORGON ||
+                gBosses[0].obj.status == OBJ_FREE || gBosses[0].health <= 0 ||
+                gBosses[0].state < 5 || gBosses[0].state > 7) {
+                Object_Kill(&this->obj, this->sfxSource);
+                return;
+            }
             Math_SmoothStepToF(D_ctx_801779A8, 30.0f, 1.0f, 5.0f, 0.0f);
             Matrix_RotateY(gCalcMatrix, gBosses[0].obj.rot.y * M_DTOR, MTXF_NEW);
             Matrix_RotateX(gCalcMatrix, gBosses[0].obj.rot.x * M_DTOR, MTXF_APPLY);
@@ -3810,6 +3855,15 @@ void Effect_Effect395_Update(Effect395* this) {
             break;
 
         case 10:
+            if (CoopNetwork_IsClient()) {
+                break;
+            }
+            if (gCurrentLevel != LEVEL_AREA_6 || gBosses[0].obj.id != OBJ_BOSS_A6_GORGON ||
+                gBosses[0].obj.status == OBJ_FREE || gBosses[0].health <= 0 ||
+                gBosses[0].state < 5 || gBosses[0].state > 7) {
+                Object_Kill(&this->obj, this->sfxSource);
+                return;
+            }
             switch (this->unk_44) {
                 case 0:
                     D_ctx_801779A8[0] = 50.0f;
@@ -3840,7 +3894,6 @@ void Effect_Effect395_Update(Effect395* this) {
                                                SQ(gPlayer[0].cam.eye.x - gBosses[0].obj.pos.x))));
                     }
                     if (gBosses[0].timer_050 == 0) {
-                        gBosses[0].swork[39] = this->index;
                         this->unk_44 = 1;
                     }
                     break;
@@ -3938,7 +3991,13 @@ void Effect_Effect395_Draw(Effect395* this) {
             Matrix_SetGfxMtx(&gMasterDisp);
             gDPSetPrimColor(gMasterDisp++, 0, 0, 255, 255, 255, 255);
             gDPSetEnvColor(gMasterDisp++, 32, 32, 255, 255);
-            gSPDisplayList(gMasterDisp++, aOrbDL);
+            #ifdef STARSHIP_RTX_PREVIEW
+                    gDPNoOpTag(gMasterDisp++, GFX_OBSERVER_LASER_SOURCE(this->index + 1000));
+#endif
+                    gSPDisplayList(gMasterDisp++, aOrbDL);
+#ifdef STARSHIP_RTX_PREVIEW
+                    gDPNoOpTag(gMasterDisp++, GFX_OBSERVER_EMISSION_END);
+#endif
             break;
 
         case 1:
@@ -3954,7 +4013,13 @@ void Effect_Effect395_Draw(Effect395* this) {
             Matrix_SetGfxMtx(&gMasterDisp);
             gDPSetPrimColor(gMasterDisp++, 0, 0, 255, 255, 255, 255);
             gDPSetEnvColor(gMasterDisp++, 32, 32, 255, 255);
-            gSPDisplayList(gMasterDisp++, aOrbDL);
+            #ifdef STARSHIP_RTX_PREVIEW
+                    gDPNoOpTag(gMasterDisp++, GFX_OBSERVER_LASER_SOURCE(this->index + 1000));
+#endif
+                    gSPDisplayList(gMasterDisp++, aOrbDL);
+#ifdef STARSHIP_RTX_PREVIEW
+                    gDPNoOpTag(gMasterDisp++, GFX_OBSERVER_EMISSION_END);
+#endif
             break;
 
         case 3:
@@ -3998,7 +4063,13 @@ void Effect_Effect395_Draw(Effect395* this) {
             Matrix_SetGfxMtx(&gMasterDisp);
             gDPSetPrimColor(gMasterDisp++, 0, 0, 255, 255, 255, 255);
             gDPSetEnvColor(gMasterDisp++, 255, 0, 128, 255);
-            gSPDisplayList(gMasterDisp++, aOrbDL);
+            #ifdef STARSHIP_RTX_PREVIEW
+                    gDPNoOpTag(gMasterDisp++, GFX_OBSERVER_LASER_SOURCE(this->index + 1000));
+#endif
+                    gSPDisplayList(gMasterDisp++, aOrbDL);
+#ifdef STARSHIP_RTX_PREVIEW
+                    gDPNoOpTag(gMasterDisp++, GFX_OBSERVER_EMISSION_END);
+#endif
             break;
 
         case 9:
@@ -4007,7 +4078,13 @@ void Effect_Effect395_Draw(Effect395* this) {
             Matrix_SetGfxMtx(&gMasterDisp);
             gDPSetPrimColor(gMasterDisp++, 0, 0, 255, 255, 255, this->scale1);
             gDPSetEnvColor(gMasterDisp++, 255, 255, 128, 255);
-            gSPDisplayList(gMasterDisp++, aOrbDL);
+            #ifdef STARSHIP_RTX_PREVIEW
+                    gDPNoOpTag(gMasterDisp++, GFX_OBSERVER_LASER_SOURCE(this->index + 1000));
+#endif
+                    gSPDisplayList(gMasterDisp++, aOrbDL);
+#ifdef STARSHIP_RTX_PREVIEW
+                    gDPNoOpTag(gMasterDisp++, GFX_OBSERVER_EMISSION_END);
+#endif
             break;
 
         case 10:
@@ -4026,7 +4103,13 @@ void Effect_Effect395_Draw(Effect395* this) {
             gDPSetPrimColor(gMasterDisp++, 0, 0, 111, 111, 111, (s32) this->scale1);
             gDPSetEnvColor(gMasterDisp++, 255, 255, 255, 255);
             Graphics_SetScaleMtx(this->scale2);
-            gSPDisplayList(gMasterDisp++, aOrbDL);
+            #ifdef STARSHIP_RTX_PREVIEW
+                    gDPNoOpTag(gMasterDisp++, GFX_OBSERVER_LASER_SOURCE(this->index + 1000));
+#endif
+                    gSPDisplayList(gMasterDisp++, aOrbDL);
+#ifdef STARSHIP_RTX_PREVIEW
+                    gDPNoOpTag(gMasterDisp++, GFX_OBSERVER_EMISSION_END);
+#endif
             break;
 
         case 12:
@@ -4281,6 +4364,12 @@ void Effect_Effect399_Draw(Effect399* this) {
         gDPSetPrimColor(gMasterDisp++, 0, 0, 255, 255, 255, D_800D1950[this->unk_44]);
         gDPSetEnvColor(gMasterDisp++, 255, 0, 0, 255);
     }
-    gSPDisplayList(gMasterDisp++, aOrbDL);
+    #ifdef STARSHIP_RTX_PREVIEW
+                    gDPNoOpTag(gMasterDisp++, GFX_OBSERVER_LASER_SOURCE(this->index + 1000));
+#endif
+                    gSPDisplayList(gMasterDisp++, aOrbDL);
+#ifdef STARSHIP_RTX_PREVIEW
+                    gDPNoOpTag(gMasterDisp++, GFX_OBSERVER_EMISSION_END);
+#endif
     RCP_SetupDL(&gMasterDisp, SETUPDL_64);
 }

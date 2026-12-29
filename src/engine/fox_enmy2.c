@@ -1,4 +1,5 @@
 #include "global.h"
+#include "port/network/CoopReplica.h"
 #include "assets/ast_arwing.h"
 #include "assets/ast_training.h"
 #include "assets/ast_corneria.h"
@@ -340,9 +341,11 @@ void MeMora_Draw(MeMora* this) {
 
     for (i = this->work_04A; i < ARRAY_COUNT(D_800CFF94); i++) {
         j = (D_800CFF94[i] + this->counter_04E) % 100;
-        Memora_DrawParts(this, gMeMoraXpos[this->work_046][j], gMeMoraYpos[this->work_046][j],
-                         gMeMoraZpos[this->work_046][j], gMeMoraXrot[this->work_046][j], gMeMoraYrot[this->work_046][j],
-                         gMeMoraZrot[this->work_046][j], gMeMoraPartIdx[i], gMeMoraScale[i], this->timer_0C6 % 2U);
+        Vec3f position = { gMeMoraXpos[this->work_046][j], gMeMoraYpos[this->work_046][j], gMeMoraZpos[this->work_046][j] };
+        Vec3f rotation = { gMeMoraXrot[this->work_046][j], gMeMoraYrot[this->work_046][j], gMeMoraZrot[this->work_046][j] };
+        CoopGame_MoraDrawPose(this->index, i, &position.x, &rotation.x);
+        Memora_DrawParts(this, position.x, position.y, position.z, rotation.x, rotation.y, rotation.z,
+                         gMeMoraPartIdx[i], gMeMoraScale[i], this->timer_0C6 % 2U);
     }
 }
 
@@ -3874,6 +3877,17 @@ s32 SyShipDebris_Draw(SyShipDebris* this) {
     return 0;
 }
 
+static u32 sWarpSceneryBirthFrame[ARRAY_COUNT(gActors)];
+static u32 sActorFirstVisualFrame[ARRAY_COUNT(gActors)];
+u32 Actor_GetVisualAge(s32 index) {
+    if(index<0 || index>=ARRAY_COUNT(gActors))return 30;
+    if(sActorFirstVisualFrame[index]==0xffffffffu)sActorFirstVisualFrame[index]=gGameFrameCount;
+    return gGameFrameCount-sActorFirstVisualFrame[index];
+}
+void ActorEvent_RecordVisualBirth(s32 index) {
+    if (index >= 0 && index < ARRAY_COUNT(gActors)) {sWarpSceneryBirthFrame[index] = gGameFrameCount;sActorFirstVisualFrame[index]=0xffffffffu;}
+}
+
 void ActorEvent_Draw(ActorEvent* this) {
     s32 pad2[3];
     Vec3f frameTable[30];
@@ -3923,6 +3937,7 @@ void ActorEvent_Draw(ActorEvent* this) {
         }
     }
 
+
     switch (this->eventType) {
         case EVID_WZ_PILLAR_1:
         case EVID_WZ_PILLAR_2:
@@ -3933,9 +3948,19 @@ void ActorEvent_Draw(ActorEvent* this) {
             gDPSetTextureFilter(gMasterDisp++, G_TF_POINT);
             gDPSetPrimColor(gMasterDisp++, 0x00, 0x00, (s32) this->fwork[15], (s32) this->fwork[16],
                             (s32) this->fwork[17], 255);
+            // Observer-only tag: native rendering and gameplay remain unchanged.
+#ifdef STARSHIP_RTX_PREVIEW
+            if (this->index >= 0 && this->index < ARRAY_COUNT(gActors) &&
+                gGameFrameCount - sWarpSceneryBirthFrame[this->index] < 15) {
+                gDPNoOpTag(gMasterDisp++, GFX_OBSERVER_LASER_SOURCE(12000 + gGameFrameCount - sWarpSceneryBirthFrame[this->index]));
+            }
+#endif
             CALL_CANCELLABLE_EVENT(ObjectDrawPostSetupEvent, OBJECT_TYPE_ACTOR_EVENT, this) {
                 gSPDisplayList(gMasterDisp++, sEventActorInfo[this->eventType].dList);
             }
+#ifdef STARSHIP_RTX_PREVIEW
+            gDPNoOpTag(gMasterDisp++, GFX_OBSERVER_EMISSION_END);
+#endif
             gDPSetTextureFilter(gMasterDisp++, G_TF_BILERP);
             break;
         }
@@ -4225,6 +4250,8 @@ void ActorEvent_Draw(ActorEvent* this) {
             break;
         }
     }
+
+
 }
 
 void func_enmy2_800763A4(Actor* this) {
@@ -4495,4 +4522,21 @@ void TiGreatFox_Update(TiGreatFox* this) {
 
 void TiGreatFox_Draw(TiGreatFox* this) {
     Cutscene_DrawGreatFox();
+}
+
+// Curated co-op waves use native fighter visuals/collision without foreign mission scripts.
+void ActorEvent_CoopEncounterInfo(Actor* actor) {
+    switch (actor->eventType) {
+        case EVID_VENOM_FIGHTER_1: case EVID_VENOM_FIGHTER_2:
+        case EVID_GRANGA_FIGHTER_1: case EVID_GRANGA_FIGHTER_2:
+        case EVID_VENOM_FIGHTER_3: case EVID_SX_BORZOI_FIGHTER: break;
+        default: return;
+    }
+    EventActorInfo* info = &sEventActorInfo[actor->eventType];
+    actor->info.hitbox = SEGMENTED_TO_VIRTUAL(info->hitbox);
+    actor->scale = info->scale;
+    actor->info.unk_16 = info->info_unk_16; actor->info.unk_14 = info->info_unk_14;
+    actor->info.unk_19 = info->info_unk_19; actor->info.targetOffset = info->targetOffset;
+    actor->info.bonus = info->bonus; actor->info.cullDistance = 4000;
+    actor->fwork[25] = 20000;
 }

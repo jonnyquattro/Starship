@@ -1,3 +1,5 @@
+#include "port/network/CoopNetwork.h"
+#include "port/network/CoopCharacters.h"
 /*
  * File: fox_co.c
  * System: Corneria
@@ -2975,6 +2977,7 @@ void Corneria_LevelStart(Player* player) {
 
     switch (player->csState) {
         case 0: // LevelStart initialization
+            Radio_ClearPlayerMessage();
             gCsFrameCount = 0;
             player->csState = 1;
             player->csTimer = 600;
@@ -3256,6 +3259,7 @@ void Corneria_LevelStart(Player* player) {
 
             if (player->csTimer == 200) {
                 Radio_PlayMessage(gMsg_ID_2050, RCID_FOX);
+                Radio_QueueScenePlayerMessage(0); // One companion comm after this final scripted line.
             }
 
             // Fox's head rotates back and forth as he speaks.
@@ -3332,6 +3336,7 @@ void Corneria_LevelStart(Player* player) {
             }
 
             if (gFillScreenAlpha == 255) {
+                if (Radio_DeferSceneHandoff(0)) return;
                 AUDIO_PLAY_BGM(gBgmSeqId);
 
                 Object_Kill(&falco->obj, falco->sfxSource);
@@ -3632,6 +3637,7 @@ void Corneria_LevelComplete1(Player* player) {
                 gFillScreenAlphaStep = 8;
 
                 if (gFillScreenAlpha == 255) {
+                    if (Radio_DeferSceneHandoff(1)) return;
                     player->state = PLAYERSTATE_NEXT;
                     player->csTimer = 0;
                     gFadeoutType = 4;
@@ -3644,6 +3650,7 @@ void Corneria_LevelComplete1(Player* player) {
     switch (gCsFrameCount) {
         case 981:
             gShowLevelClearStatusScreen = true;
+            Radio_QueueScenePlayerMessage(1);
             break;
 
         case 1181:
@@ -3753,4 +3760,9 @@ void Corneria_LevelComplete1(Player* player) {
     player->yBob = -SIN_DEG(player->bobPhase) * 0.3f;
     player->rockPhase += 8.0f;
     player->rockAngle = SIN_DEG(player->rockPhase);
+}
+
+// Serialize only the stage-owned numeric inputs consumed by native rendering.
+void Corneria_CoopPresentation(CoopStagePresentation* data) {
+    CoopGame_StageFloats(data, sCoGrangaWork, ARRAY_COUNT(sCoGrangaWork));
 }

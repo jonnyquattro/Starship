@@ -6,6 +6,7 @@
 
 #include "prevent_bss_reordering.h"
 #include "global.h"
+#include "port/network/CoopNetwork.h"
 #include "assets/ast_katina.h"
 
 Vec3f D_i4_8019F0F0[] = { { 7000.0f, 500.0f, -50 }, { 7700.0f, 550.0f, -50.0f }, { 6000.0f, 300.0f, 1950.0f } };
@@ -273,7 +274,14 @@ void Katina_LaserEnergyParticlesDraw(Effect358* this) {
     Matrix_Scale(gGfxMatrix, 0.4f, 0.4f, 0.4f, MTXF_APPLY);
     Matrix_SetGfxMtx(&gMasterDisp);
 
+#ifdef STARSHIP_RTX_PREVIEW
+    gDPNoOpTag(gMasterDisp++, GFX_OBSERVER_ENGINE_SOURCE(23000+this->index));
+    gDPNoOpTag(gMasterDisp++, GFX_OBSERVER_ENGINE_BEGIN);
+#endif
     gSPDisplayList(gMasterDisp++, aOrbDL);
+#ifdef STARSHIP_RTX_PREVIEW
+    gDPNoOpTag(gMasterDisp++, GFX_OBSERVER_EMISSION_END);
+#endif
 
     RCP_SetupDL(&gMasterDisp, SETUPDL_64);
 }
@@ -437,6 +445,7 @@ void Katina_LevelStart(Player* player) {
             player->cam.eye.z = gCsCamEyeZ = 7000.0f;
 
             if (gCsFrameCount == 240) {
+                if (Radio_DeferSceneHandoff(0)) return;
                 Object_Kill(&gActors[4].obj, gActors[4].sfxSource);
                 Object_Kill(&gActors[6].obj, gActors[6].sfxSource);
                 player->state = PLAYERSTATE_ACTIVE;
@@ -461,6 +470,7 @@ void Katina_LevelStart(Player* player) {
     switch (gCsFrameCount) {
         case 15:
             Radio_PlayMessage(gMsg_ID_18000, RCID_BILL);
+                Radio_QueueScenePlayerMessage(0);
             break;
 
         case 10:
@@ -729,6 +739,7 @@ void Katina_BossHandleDamage(KaSaucerer* this) {
 
                         SEQCMD_STOP_SEQUENCE(SEQ_PLAYER_BGM, 50);
                         SEQCMD_STOP_SEQUENCE(SEQ_PLAYER_FANFARE, 50);
+                        CoopGame_KatinaAudioStarted(1);
 
                         Radio_PlayMessage(gMsg_ID_18066, RCID_BILL);
 
@@ -947,6 +958,7 @@ void Katina_KaSaucerer_Update(KaSaucerer* this) {
 
                     SEQCMD_STOP_SEQUENCE(SEQ_PLAYER_BGM, 10);
                     SEQCMD_STOP_SEQUENCE(SEQ_PLAYER_FANFARE, 10);
+                    CoopGame_KatinaAudioStarted(0);
                 }
             }
             break;
@@ -991,6 +1003,7 @@ void Katina_KaSaucerer_Update(KaSaucerer* this) {
 
                 SEQCMD_STOP_SEQUENCE(SEQ_PLAYER_BGM, 50);
                 SEQCMD_STOP_SEQUENCE(SEQ_PLAYER_FANFARE, 50);
+                CoopGame_KatinaAudioStarted(1);
 
                 this->timer_050 = 80;
                 this->fwork[BOSS_Y_ROT_SPEED_TARGET] = 0.0f;
@@ -1033,6 +1046,7 @@ void Katina_KaSaucerer_Update(KaSaucerer* this) {
         case SAUCERER_CS_SEND_ENEMIES:
             if (this->timer_050 == 1) {
                 AUDIO_PLAY_BGM(NA_BGM_BOSS_KA);
+                CoopGame_KatinaAudioStarted(2);
             }
 
             if ((this->timer_050 == 0) && ((this->timer_052 % 16) == 0)) {
@@ -1191,6 +1205,7 @@ void Katina_KaSaucerer_Update(KaSaucerer* this) {
 
                 SEQCMD_STOP_SEQUENCE(SEQ_PLAYER_BGM, 50);
                 SEQCMD_STOP_SEQUENCE(SEQ_PLAYER_FANFARE, 50);
+                CoopGame_KatinaAudioStarted(1);
 
                 gPlayer[0].state = PLAYERSTATE_STANDBY;
 
@@ -1651,7 +1666,14 @@ void Katina_KaSaucerer_Draw(KaSaucerer* this) {
         Matrix_RotateY(gGfxMatrix, this->fwork[BOSS_FWORK_13] * M_DTOR, MTXF_APPLY);
 
         Animation_GetFrameData(&D_KA_60105D8, 0, jointTable);
+#ifdef STARSHIP_RTX_PREVIEW
+        gDPNoOpTag(gMasterDisp++, GFX_OBSERVER_ENGINE_SOURCE(22000));
+        gDPNoOpTag(gMasterDisp++, GFX_OBSERVER_ENGINE_BEGIN);
+#endif
         Animation_DrawSkeleton(1, D_KA_6010744, jointTable, Katina_BossOverrideLimbDraw, NULL, this, &gIdentityMatrix);
+#ifdef STARSHIP_RTX_PREVIEW
+        gDPNoOpTag(gMasterDisp++, GFX_OBSERVER_EMISSION_END);
+#endif
 
         gSPFogPosition(gMasterDisp++, gFogNear, gFogFar);
 
@@ -1665,7 +1687,14 @@ void Katina_KaSaucerer_Draw(KaSaucerer* this) {
                          this->fwork[BOSS_LASER_LIGHT_SCALE], MTXF_APPLY);
             Matrix_RotateX(gGfxMatrix, -90 * M_DTOR, MTXF_APPLY);
             Matrix_SetGfxMtx(&gMasterDisp);
+#ifdef STARSHIP_RTX_PREVIEW
+            gDPNoOpTag(gMasterDisp++, GFX_OBSERVER_ENGINE_SOURCE(22001));
+            gDPNoOpTag(gMasterDisp++, GFX_OBSERVER_ENGINE_BEGIN);
+#endif
             gSPDisplayList(gMasterDisp++, aOrbDL);
+#ifdef STARSHIP_RTX_PREVIEW
+            gDPNoOpTag(gMasterDisp++, GFX_OBSERVER_EMISSION_END);
+#endif
             Matrix_Pop(&gGfxMatrix);
 
             Matrix_Push(&gGfxMatrix);
@@ -1677,7 +1706,14 @@ void Katina_KaSaucerer_Draw(KaSaucerer* this) {
                          MTXF_APPLY);
             Matrix_RotateX(gGfxMatrix, -90 * M_DTOR, MTXF_APPLY);
             Matrix_SetGfxMtx(&gMasterDisp);
+#ifdef STARSHIP_RTX_PREVIEW
+            gDPNoOpTag(gMasterDisp++, GFX_OBSERVER_ENGINE_SOURCE(22001));
+            gDPNoOpTag(gMasterDisp++, GFX_OBSERVER_ENGINE_BEGIN);
+#endif
             gSPDisplayList(gMasterDisp++, aOrbDL);
+#ifdef STARSHIP_RTX_PREVIEW
+            gDPNoOpTag(gMasterDisp++, GFX_OBSERVER_EMISSION_END);
+#endif
             Matrix_Pop(&gGfxMatrix);
         }
 
@@ -1687,7 +1723,14 @@ void Katina_KaSaucerer_Draw(KaSaucerer* this) {
             Matrix_RotateX(gGfxMatrix, M_PI, MTXF_APPLY);
             Matrix_Scale(gGfxMatrix, 0.3f, this->fwork[BOSS_LASER_LENGTH], 0.3f, MTXF_APPLY);
             Matrix_SetGfxMtx(&gMasterDisp);
+#ifdef STARSHIP_RTX_PREVIEW
+            gDPNoOpTag(gMasterDisp++, GFX_OBSERVER_ENGINE_SOURCE(22002));
+            gDPNoOpTag(gMasterDisp++, GFX_OBSERVER_ENGINE_BEGIN);
+#endif
             gSPDisplayList(gMasterDisp++, D_KA_600BFB0);
+#ifdef STARSHIP_RTX_PREVIEW
+            gDPNoOpTag(gMasterDisp++, GFX_OBSERVER_EMISSION_END);
+#endif
         }
     }
 }
@@ -1986,6 +2029,7 @@ void Katina_LevelComplete(Player* player) {
                 gFillScreenRed = gFillScreenGreen = gFillScreenBlue = 0;
                 gFillScreenAlphaStep = 8;
                 if (gFillScreenAlpha == 255) {
+                    if (Radio_DeferSceneHandoff(1)) return;
                     player->state = PLAYERSTATE_NEXT;
                     player->csTimer = 0;
                     gFadeoutType = 4;
@@ -2045,6 +2089,7 @@ void Katina_LevelComplete(Player* player) {
                     } else {
                         Radio_PlayMessage(gMsg_ID_18085, RCID_PEPPY);
                     }
+                    Radio_QueueScenePlayerMessage(1);
                     break;
             }
             break;
@@ -2295,6 +2340,7 @@ void Katina_UpdateEvents(ActorAllRange* this) {
                 gKaKilledAlly = 1;
 
                 AUDIO_PLAY_BGM(NA_BGM_BOSS_KA);
+                CoopGame_KatinaAudioStarted(2);
             }
             Katina_BillFighterInit();
 
@@ -2632,8 +2678,8 @@ void Katina_EnemyDraw(ActorAllRange* this) {
 
     if (((this->index + gSysFrameCount) % 8) == 0) {
         this->iwork[KA_ACTOR_LOW_POLY] = true;
-        if ((fabsf(this->obj.pos.x - gPlayer[0].cam.eye.x) < 4500.0f) &&
-            (fabsf(this->obj.pos.z - gPlayer[0].cam.eye.z) < 4500.0f)) {
+        if ((fabsf(this->obj.pos.x - gPlayer[gPlayerNum].cam.eye.x) < 4500.0f) &&
+            (fabsf(this->obj.pos.z - gPlayer[gPlayerNum].cam.eye.z) < 4500.0f)) {
             this->iwork[KA_ACTOR_LOW_POLY] = false;
         }
     }

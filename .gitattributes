@@ -1,0 +1,2 @@
+# Unified diff context includes significant leading blank-line markers.
+cmake/patches/*.patch -whitespace

@@ -1,3 +1,4 @@
+#include "port/network/CoopNetwork.h"
 /*
  * File: fox_ma.c
  * System: Macbeth
@@ -2309,7 +2310,16 @@ bool Macbeth_MaLocomotive_OverrideLimbDraw(s32 limbIndex, Gfx** dList, Vec3f* po
         if (limbIndex == 5) {
             RCP_SetupDL(&gMasterDisp, SETUPDL_34);
             gDPSetPrimColor(gMasterDisp++, 0x00, 0x00, D_i5_801BE368[20], D_i5_801BE368[21], D_i5_801BE368[22], 255);
+#ifdef STARSHIP_RTX_PREVIEW
+            if(this->fwork[2] < -1.0f){
+                gDPNoOpTag(gMasterDisp++, GFX_OBSERVER_ENGINE_SOURCE(25100 + this->index));
+                gDPNoOpTag(gMasterDisp++, GFX_OBSERVER_ENGINE_BEGIN);
+            }
+#endif
             gSPDisplayList(gMasterDisp++, D_MA_6010470);
+#ifdef STARSHIP_RTX_PREVIEW
+            if(this->fwork[2] < -1.0f)gDPNoOpTag(gMasterDisp++, GFX_OBSERVER_EMISSION_END);
+#endif
             RCP_SetupDL(&gMasterDisp, SETUPDL_29);
         }
     }
@@ -5347,6 +5357,10 @@ bool Macbeth_Actor207_OverrideLimbDraw(s32 limbIndex, Gfx** dList, Vec3f* pos, V
         case 8:
             RCP_SetupDL(&gMasterDisp, SETUPDL_34);
             gDPSetPrimColor(gMasterDisp++, 0x00, 0x00, D_i5_801BE368[20], D_i5_801BE368[21], D_i5_801BE368[22], 255);
+#ifdef STARSHIP_RTX_PREVIEW
+            gDPNoOpTag(gMasterDisp++, GFX_OBSERVER_ENGINE_SOURCE(25200 + this->index));
+            gDPNoOpTag(gMasterDisp++, GFX_OBSERVER_ENGINE_BEGIN);
+#endif
             break;
         case 2:
         case 3:
@@ -5373,7 +5387,14 @@ bool Macbeth_Actor207_OverrideLimbDraw(s32 limbIndex, Gfx** dList, Vec3f* pos, V
                 Matrix_Push(&gGfxMatrix);
                 Matrix_Scale(gGfxMatrix, D_i5_801BE368[31], D_i5_801BE368[30], D_i5_801BE368[31], MTXF_APPLY);
                 Matrix_SetGfxMtx(&gMasterDisp);
+#ifdef STARSHIP_RTX_PREVIEW
+                gDPNoOpTag(gMasterDisp++, GFX_OBSERVER_ENGINE_SOURCE(24400 + limbIndex));
+                gDPNoOpTag(gMasterDisp++, GFX_OBSERVER_ENGINE_BEGIN);
+#endif
                 gSPDisplayList(gMasterDisp++, *dList);
+#ifdef STARSHIP_RTX_PREVIEW
+                gDPNoOpTag(gMasterDisp++, GFX_OBSERVER_EMISSION_END);
+#endif
                 Matrix_Pop(&gGfxMatrix);
                 Matrix_Pop(&gCalcMatrix);
                 return true;
@@ -5426,6 +5447,9 @@ void Macbeth_Actor207_PostLimbDraw(s32 limbIndex, Vec3f* rot, void* thisx) {
     Vec3f sp2C = { 0.0f, 0.0f, 0.0f };
     Actor207* this = (Actor207*) thisx;
 
+#ifdef STARSHIP_RTX_PREVIEW
+    if(limbIndex==8)gDPNoOpTag(gMasterDisp++, GFX_OBSERVER_EMISSION_END);
+#endif
     switch (limbIndex) {
         case 14:
             Matrix_MultVec3f(gCalcMatrix, &sp2C, &this->vwork[0]);
@@ -5628,6 +5652,7 @@ void Macbeth_LevelStart(Player* player) {
         case 3:
             AUDIO_PLAY_BGM(NA_BGM_STAGE_MA);
             gLevelStartStatusScreenTimer = 50;
+            if (Radio_DeferSceneHandoff(0)) return;
             player->state = PLAYERSTATE_ACTIVE;
             player->csState = player->csTimer = player->csEventTimer = player->hideShadow = 0;
             player->gravity = 3.0f;
@@ -5909,7 +5934,14 @@ void Macbeth_MaBombDrop_Draw(MaBombDrop* this) {
             Matrix_SetGfxMtx(&gMasterDisp);
             RCP_SetupDL_40();
             gSPClearGeometryMode(gMasterDisp++, G_CULL_BACK);
+#ifdef STARSHIP_RTX_PREVIEW
+            gDPNoOpTag(gMasterDisp++, GFX_OBSERVER_ENGINE_SOURCE(24200 + this->index));
+                    gDPNoOpTag(gMasterDisp++, GFX_OBSERVER_ENGINE_BEGIN);
+#endif
             gSPDisplayList(gMasterDisp++, D_ENMY_PLANET_4008F70);
+#ifdef STARSHIP_RTX_PREVIEW
+            gDPNoOpTag(gMasterDisp++, GFX_OBSERVER_EMISSION_END);
+#endif
 
             // @port renable interpolation
             FrameInterpolation_ShouldInterpolateFrame(true);
@@ -6065,7 +6097,14 @@ void Macbeth_MaSpear_Draw(MaSpear* this) {
             gDPSetEnvColor(gMasterDisp++, 255, 48, 0, this->iwork[0]);
             Matrix_Scale(gGfxMatrix, 1.0f, this->fwork[2], 1.0f, MTXF_APPLY);
             Matrix_SetGfxMtx(&gMasterDisp);
+#ifdef STARSHIP_RTX_PREVIEW
+            gDPNoOpTag(gMasterDisp++, GFX_OBSERVER_ENGINE_SOURCE(25000 + this->index));
+            gDPNoOpTag(gMasterDisp++, GFX_OBSERVER_ENGINE_BEGIN);
+#endif
             gSPDisplayList(gMasterDisp++, D_MA_6013060);
+#ifdef STARSHIP_RTX_PREVIEW
+            gDPNoOpTag(gMasterDisp++, GFX_OBSERVER_EMISSION_END);
+#endif
             RCP_SetupDL(&gMasterDisp, SETUPDL_67);
             Matrix_Scale(gGfxMatrix, 1.0f, this->fwork[2], 1.0f, MTXF_APPLY);
             gDPSetPrimColor(gMasterDisp++, 0x00, 0x00, 53, 53, 53, 255 - this->iwork[0]);
@@ -6234,7 +6273,14 @@ void Macbeth_Effect379_Draw(Effect379* this) {
 
     Matrix_Scale(gGfxMatrix, 0.5f, 0.5f, 0.5f, MTXF_APPLY);
     Matrix_SetGfxMtx(&gMasterDisp);
+#ifdef STARSHIP_RTX_PREVIEW
+    gDPNoOpTag(gMasterDisp++, GFX_OBSERVER_ENGINE_SOURCE(24500 + this->index));
+    gDPNoOpTag(gMasterDisp++, GFX_OBSERVER_ENGINE_BEGIN);
+#endif
     gSPDisplayList(gMasterDisp++, aOrbDL);
+#ifdef STARSHIP_RTX_PREVIEW
+    gDPNoOpTag(gMasterDisp++, GFX_OBSERVER_EMISSION_END);
+#endif
     RCP_SetupDL(&gMasterDisp, SETUPDL_64);
 }
 
@@ -7009,7 +7055,7 @@ void Macbeth_LevelComplete2(Player* player) {
 
             //! @BUG: The following condition is always true:
             // if ((gCsFrameCount >= 2120) || (gCsFrameCount < 2175)) {
-            if (CVarGetInteger("gMaCameraFix", 0) == 1) {
+            if (CoopNetwork_GameSetting("gMaCameraFix", 0) == 1) {
                 if ((gCsFrameCount >= 2120) && (gCsFrameCount < 2175)) {
                     Math_SmoothStepToF(&gCsCamAtY, player->pos.y + 70.0f, 0.1f, 8.0f, 0.0f);
                 }
@@ -7175,6 +7221,7 @@ void Macbeth_LevelComplete2(Player* player) {
 
         case 1817:
             gShowLevelClearStatusScreen = true;
+            Radio_QueueScenePlayerMessage(1);
             break;
 
         case 1960:
@@ -7248,6 +7295,7 @@ void Macbeth_LevelComplete2(Player* player) {
         gFillScreenAlphaTarget = 255;
 
         if (gFillScreenAlpha == 255) {
+            if (Radio_DeferSceneHandoff(1)) return;
             player->state = PLAYERSTATE_NEXT;
             gFadeoutType = 4;
             Play_ClearObjectData();
@@ -7846,6 +7894,7 @@ void Macbeth_LevelComplete1(Player* player) {
             if (gLeveLClearStatus[LEVEL_ZONESS] != 0) {
                 Radio_PlayMessage(gMsg_ID_17350, RCID_KATT);
             }
+            Radio_QueueScenePlayerMessage(1);
             break;
 
         case 1065:
@@ -7899,6 +7948,7 @@ void Macbeth_LevelComplete1(Player* player) {
         gFillScreenRed = gFillScreenGreen = gFillScreenBlue = 0;
         gFillScreenAlphaTarget = 255;
         if (gFillScreenAlpha == 255) {
+            if (Radio_DeferSceneHandoff(1)) return;
             player->state = PLAYERSTATE_NEXT;
             gFadeoutType = 4;
             Play_ClearObjectData();

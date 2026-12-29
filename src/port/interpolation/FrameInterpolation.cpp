@@ -164,6 +164,8 @@ struct Recording {
 };
 
 bool is_recording;
+bool recording_enabled;
+size_t recording_pause_depth;
 vector<Path*> current_path;
 uint32_t camera_epoch;
 uint32_t previous_camera_epoch;
@@ -415,8 +417,13 @@ unordered_map<Mtx*, MtxF> FrameInterpolation_Interpolate(float step) {
 bool camera_interpolation = true;
 
 void FrameInterpolation_ShouldInterpolateFrame(bool shouldInterpolate) {
-    // camera_interpolation = shouldInterpolate;
-    is_recording = shouldInterpolate;
+    // Nested rendering skips must preserve the outer camera pause.
+    if (!shouldInterpolate) {
+        recording_pause_depth++;
+    } else if (recording_pause_depth != 0) {
+        recording_pause_depth--;
+    }
+    is_recording = recording_enabled && (recording_pause_depth == 0);
 }
 
 void FrameInterpolation_StartRecord(void) {
@@ -424,19 +431,16 @@ void FrameInterpolation_StartRecord(void) {
     current_recording = {};
     current_path.clear();
     current_path.push_back(&current_recording.root_path);
-    if (!camera_interpolation) {
-        // default to interpolating
-        camera_interpolation = true;
-        is_recording = false;
-        return;
-    }
-    if (GameEngine::GetInterpolationFPS() != 20) {
-        is_recording = true;
-    }
+    recording_pause_depth = 0;
+    recording_enabled = camera_interpolation && (GameEngine::GetInterpolationFPS() != 20);
+    camera_interpolation = true;
+    is_recording = recording_enabled;
 }
 
 void FrameInterpolation_StopRecord(void) {
     previous_camera_epoch = camera_epoch;
+    recording_enabled = false;
+    recording_pause_depth = 0;
     is_recording = false;
 }
 

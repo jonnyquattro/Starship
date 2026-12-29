@@ -89,6 +89,7 @@ void Titania_LevelStart(Player* player) {
 
             if (gCsFrameCount == 330) {
                 Radio_PlayMessage(gMsg_ID_4113, RCID_FOX);
+                Radio_QueueScenePlayerMessage(0);
             }
 
             if (gCsFrameCount == 430) {
@@ -220,6 +221,7 @@ void Titania_LevelStart(Player* player) {
             Math_SmoothStepToF(&player->rockAngle, SIN_DEG(gGameFrameCount * 5.0f) * 10.0f, 0.1f, 100.0f, 0.0f);
 
             if (gCsFrameCount == 580) {
+                if (Radio_DeferSceneHandoff(0)) return;
                 gLevelStartStatusScreenTimer = 50;
                 player->state = PLAYERSTATE_ACTIVE;
                 player->csState = player->csTimer = player->csEventTimer = player->hideShadow = 0;
@@ -417,6 +419,7 @@ void Titania_LevelComplete(Player* player) {
     switch (gCsFrameCount) {
         case 831:
             gShowLevelClearStatusScreen = true;
+            Radio_QueueScenePlayerMessage(1);
             break;
 
         case 1031:
@@ -524,6 +527,7 @@ void Titania_LevelComplete(Player* player) {
         gFillScreenAlphaTarget = 255;
 
         if (gFillScreenAlpha == 255) {
+            if (Radio_DeferSceneHandoff(1)) return;
             player->state = PLAYERSTATE_NEXT;
             gFadeoutType = 4;
             Play_ClearObjectData();

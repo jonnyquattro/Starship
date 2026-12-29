@@ -8,6 +8,49 @@
 #include "port/interpolation/FrameInterpolation.h"
 #include "port/hooks/list/EngineEvent.h"
 #include "port/mods/PortEnhancements.h"
+#include "port/network/CoopNetwork.h"
+#include "port/network/CoopCustomization.h"
+#include "assets/ast_star_wolf.h"
+#include "assets/ast_great_fox.h"
+#include "assets/ast_katina.h"
+#include "assets/ast_corneria.h"
+#include "assets/ast_enmy_planet.h"
+#include "assets/ast_enmy_space.h"
+#include "assets/ast_sector_x.h"
+#include "assets/ast_sector_y.h"
+#include "assets/ast_area_6.h"
+#include "assets/ast_meteo.h"
+#include "assets/ast_zoness.h"
+
+#include "assets/ast_solar.h"
+
+#include "assets/ast_A_ti.h"
+
+#include "assets/ast_7_ti_2.h"
+
+#include "assets/ast_macbeth.h"
+
+#include "assets/ast_aquas.h"
+
+#include "assets/ast_bolse.h"
+
+#include "assets/ast_andross.h"
+
+#include "assets/ast_venom_2.h"
+
+#include "assets/ast_ve1_boss.h"
+
+#include "assets/ast_ending.h"
+
+#include "assets/ast_title.h"
+
+#include "assets/ast_blue_marine.h"
+
+#include "assets/ast_7_ti_1.h"
+
+#include "assets/ast_fortuna.h"
+
+#include "assets/ast_venom_1.h"
 
 // f32 path1 = 0.0f;
 // f32 path2 = 0.0f;
@@ -366,7 +409,7 @@ void Display_Landmaster(Player* player) {
 
     Matrix_MultVec3f(gGfxMatrix, &sp4C, &D_display_80161548[player->num]);
     Matrix_Pop(&gGfxMatrix);
-    
+
     FrameInterpolation_RecordCloseChild();
 }
 
@@ -450,12 +493,19 @@ void Display_LandmasterThrusters(Player* player) {
         Matrix_Translate(gGfxMatrix, 0.0f, -30.0f, 0.0f, MTXF_APPLY);
         Matrix_SetGfxMtx(&gMasterDisp);
 
-        if (!gVersusMode) {
+#ifdef STARSHIP_RTX_PREVIEW
+        gDPNoOpTag(gMasterDisp++, GFX_OBSERVER_ENGINE_SOURCE(24100 + player->num));
+                    gDPNoOpTag(gMasterDisp++, GFX_OBSERVER_ENGINE_BEGIN);
+#endif
+        if (gVersusMode == 0) {
             gSPDisplayList(gMasterDisp++, D_landmaster_30066B0);
         } else {
             gSPDisplayList(gMasterDisp++, D_versus_301B6E0);
         }
 
+#ifdef STARSHIP_RTX_PREVIEW
+        gDPNoOpTag(gMasterDisp++, GFX_OBSERVER_EMISSION_END);
+#endif
         // @port Pop the transform id.
         FrameInterpolation_RecordCloseChild();
 
@@ -487,12 +537,19 @@ void Display_LandmasterThrusters(Player* player) {
         Matrix_Translate(gGfxMatrix, 0.0f, -30.0f, 0.0f, MTXF_APPLY);
         Matrix_SetGfxMtx(&gMasterDisp);
 
+#ifdef STARSHIP_RTX_PREVIEW
+        gDPNoOpTag(gMasterDisp++, GFX_OBSERVER_ENGINE_SOURCE(24104 + player->num));
+                    gDPNoOpTag(gMasterDisp++, GFX_OBSERVER_ENGINE_BEGIN);
+#endif
         if (!gVersusMode) {
             gSPDisplayList(gMasterDisp++, D_landmaster_30066B0);
         } else {
             gSPDisplayList(gMasterDisp++, D_versus_301B6E0);
         }
 
+#ifdef STARSHIP_RTX_PREVIEW
+        gDPNoOpTag(gMasterDisp++, GFX_OBSERVER_EMISSION_END);
+#endif
         // @port Pop the transform id.
         FrameInterpolation_RecordCloseChild();
 
@@ -509,10 +566,22 @@ void Display_SetCullingMode(void) {
     }
 }
 
+static Player* Display_GetArwingPlayer(ArwingInfo* arwing) {
+    if (gGameState == GSTATE_PLAY) {
+        for (s32 i = 0; i < Play_GetPlayerCount(); i++) {
+            if (&gPlayer[i].arwing == arwing) {
+                return &gPlayer[i];
+            }
+        }
+    }
+    return &gPlayer[0];
+}
+
 bool Display_ArwingWingsOverrideLimbDraw(s32 limbIndex, Gfx** gfxPtr, Vec3f* pos, Vec3f* rot, void* wingData) {
     ArwingInfo* arwing = (ArwingInfo*) wingData;
+    Player* player = Display_GetArwingPlayer(arwing);
 
-    if (D_display_800CA22C && (gPlayer[0].dmgEffect == 0)) {
+    if (D_display_800CA22C && (player->dmgEffect == 0)) {
         RCP_SetupDL(&gMasterDisp, SETUPDL_29);
         Display_SetCullingMode();
     }
@@ -525,10 +594,10 @@ bool Display_ArwingWingsOverrideLimbDraw(s32 limbIndex, Gfx** gfxPtr, Vec3f* pos
             if (arwing->rightWingState == WINGSTATE_BROKEN) {
                 *gfxPtr = aAwLeftWingBrokenDL;
             }
-            if (D_display_800CA22C && ((gRightWingFlashTimer[0] % 2) != 0)) {
+            if (D_display_800CA22C && ((gRightWingFlashTimer[player->num] % 2) != 0)) {
                 RCP_SetupDL(&gMasterDisp, SETUPDL_34);
                 Display_SetCullingMode();
-                if (gRightWingFlashTimer[0] > 1000) {
+                if (gRightWingFlashTimer[player->num] > 1000) {
                     gDPSetPrimColor(gMasterDisp++, 0x00, 0x00, 32, 32, 255, 255);
                 } else {
                     gDPSetPrimColor(gMasterDisp++, 0x00, 0x00, 255, 0, 0, 255);
@@ -541,10 +610,10 @@ bool Display_ArwingWingsOverrideLimbDraw(s32 limbIndex, Gfx** gfxPtr, Vec3f* pos
             if (arwing->rightWingState != 2) {
                 *gfxPtr = NULL;
             }
-            if (D_display_800CA22C && ((gRightWingFlashTimer[0] % 2) != 0)) {
+            if (D_display_800CA22C && ((gRightWingFlashTimer[player->num] % 2) != 0)) {
                 RCP_SetupDL(&gMasterDisp, SETUPDL_34);
                 Display_SetCullingMode();
-                if (gRightWingFlashTimer[0] > 1000) {
+                if (gRightWingFlashTimer[player->num] > 1000) {
                     gDPSetPrimColor(gMasterDisp++, 0x00, 0x00, 32, 32, 255, 255);
                 } else {
                     gDPSetPrimColor(gMasterDisp++, 0x00, 0x00, 255, 0, 0, 255);
@@ -559,10 +628,10 @@ bool Display_ArwingWingsOverrideLimbDraw(s32 limbIndex, Gfx** gfxPtr, Vec3f* pos
             if (arwing->leftWingState == WINGSTATE_BROKEN) {
                 *gfxPtr = aAwRightWingBrokenDL;
             }
-            if (D_display_800CA22C && ((gLeftWingFlashTimer[0] % 2) != 0)) {
+            if (D_display_800CA22C && ((gLeftWingFlashTimer[player->num] % 2) != 0)) {
                 RCP_SetupDL(&gMasterDisp, SETUPDL_34);
                 Display_SetCullingMode();
-                if (gLeftWingFlashTimer[0] > 1000) {
+                if (gLeftWingFlashTimer[player->num] > 1000) {
                     gDPSetPrimColor(gMasterDisp++, 0x00, 0x00, 32, 32, 255, 255);
                 } else {
                     gDPSetPrimColor(gMasterDisp++, 0x00, 0x00, 255, 0, 0, 255);
@@ -575,10 +644,10 @@ bool Display_ArwingWingsOverrideLimbDraw(s32 limbIndex, Gfx** gfxPtr, Vec3f* pos
             if (arwing->leftWingState != 2) {
                 *gfxPtr = NULL;
             }
-            if (D_display_800CA22C && ((gLeftWingFlashTimer[0] % 2) != 0)) {
+            if (D_display_800CA22C && ((gLeftWingFlashTimer[player->num] % 2) != 0)) {
                 RCP_SetupDL(&gMasterDisp, SETUPDL_34);
                 Display_SetCullingMode();
-                if (gLeftWingFlashTimer[0] > 1000) {
+                if (gLeftWingFlashTimer[player->num] > 1000) {
                     gDPSetPrimColor(gMasterDisp++, 0x00, 0x00, 32, 32, 255, 255);
                 } else {
                     gDPSetPrimColor(gMasterDisp++, 0x00, 0x00, 255, 0, 0, 255);
@@ -630,8 +699,8 @@ void Display_ArwingWings(ArwingInfo* arwing) {
     }
 
     if (gGameState == GSTATE_PLAY) {
-        Animation_DrawSkeleton(1, D_arwing_3016610, gPlayer[0].jointTable, Display_ArwingWingsOverrideLimbDraw, NULL,
-                               arwing, &gIdentityMatrix);
+        Animation_DrawSkeleton(1, D_arwing_3016610, Display_GetArwingPlayer(arwing)->jointTable,
+                               Display_ArwingWingsOverrideLimbDraw, NULL, arwing, &gIdentityMatrix);
     } else {
         if (gGameState == GSTATE_MENU) {
             Animation_GetFrameData(&D_arwing_3015AF4, 0, frameTable);
@@ -680,6 +749,9 @@ void Display_ArwingWings(ArwingInfo* arwing) {
         FrameInterpolation_RecordCloseChild();
     }
 
+#ifdef STARSHIP_RTX_PREVIEW
+    gDPNoOpTag(gMasterDisp++, GFX_OBSERVER_GLASS_BEGIN);
+#endif
     Matrix_Translate(gGfxMatrix, 0.0f, 17.2f, -25.8f, MTXF_APPLY);
     Matrix_RotateX(gGfxMatrix, arwing->cockpitGlassXrot * M_DTOR, MTXF_APPLY);
     Matrix_SetGfxMtx(&gMasterDisp);
@@ -700,6 +772,9 @@ void Display_ArwingWings(ArwingInfo* arwing) {
         gSPDisplayList(gMasterDisp++, D_arwing_30194E0);
     }
 
+#ifdef STARSHIP_RTX_PREVIEW
+    gDPNoOpTag(gMasterDisp++, GFX_OBSERVER_GLASS_END);
+#endif
     gSPSetGeometryMode(gMasterDisp++, G_CULL_BACK);
 
     // @port Pop the transform id.
@@ -726,12 +801,169 @@ void Display_CockpitGlass(void) {
     u16 opacity = CVarGetInteger("gCockpitOpacity", 120);
     gDPSetPrimColor(gMasterDisp++, 0x00, 0x00, 255, 255, 255, opacity);
     gSPClearGeometryMode(gMasterDisp++, G_CULL_BACK);
+    // The inside canopy uses native alpha blending; refractive glass hides compatibility effects.
     gSPDisplayList(gMasterDisp++, D_arwing_30194E0);
     gSPSetGeometryMode(gMasterDisp++, G_CULL_BACK);
     Matrix_Pop(&gGfxMatrix);
 
     // @port Pop the transform id.
     FrameInterpolation_RecordCloseChild();
+}
+
+static int Display_GetCoopShip(Player* player) {
+    int human = Play_GetHumanPlayerNumber(player->num);
+    return CoopNetwork_IsPlaying() ? CoopNetwork_PlayerSetting(player->num, "gCoopShip", COOP_SHIP_DEFAULT) :
+               CVarGetInteger(human == 1 ? "gCoopShipP1" : "gCoopShipP2", COOP_SHIP_DEFAULT);
+}
+enum CoopShipProfile {
+    COOP_MODEL_NORMAL, COOP_MODEL_MOTHERSHIP, COOP_MODEL_PEPPER, COOP_MODEL_ANDROSS,
+    COOP_MODEL_ANDROSS_MECHANICAL, COOP_MODEL_LANDMASTER, COOP_MODEL_BLUE_MARINE,
+    COOP_MODEL_DODORA, COOP_MODEL_GORGON, COOP_MODEL_SHOGUN, COOP_MODEL_SHOGUN_ESCORT, COOP_MODEL_SARUMARINE
+};
+typedef struct {
+    const void* model;
+    const void* skeleton;
+    const void* animation;
+    f32 scale, yaw;
+    enum CoopShipProfile profile;
+} CoopShipModel;
+typedef struct { const CoopShipModel* model; } CoopShipDrawContext;
+// Stable per-player identities keep identical selected skeletons from sharing interpolation history.
+static CoopShipDrawContext sCoopShipDrawContexts[4];
+static const CoopShipModel sCoopShipModels[COOP_SHIP_COUNT] = {
+#define COOP_SHIP_MODEL(id, label, model, skeleton, animation, scale, yaw, profile) \
+    { model, skeleton, animation, scale, yaw, COOP_MODEL_##profile },
+    COOP_SHIP_LIST(COOP_SHIP_MODEL)
+#undef COOP_SHIP_MODEL
+};
+// Only cosmetic material/mesh selection. Never run a boss callback or alter mission objects.
+static bool Display_CoopModelLimb(s32 limb, Gfx** dList, Vec3f* pos, Vec3f* rot, void* data) {
+    const CoopShipModel* model = ((CoopShipDrawContext*)data)->model;
+    switch (model->profile) {
+        case COOP_MODEL_ANDROSS:
+        case COOP_MODEL_ANDROSS_MECHANICAL:
+            RCP_SetupDL(&gMasterDisp, SETUPDL_29);
+            if (limb >= 13 && limb <= 50) {
+                gSPTexture(gMasterDisp++, 6600, 6600, 0, G_TX_RENDERTILE, G_ON);
+                gSPSetGeometryMode(gMasterDisp++, G_TEXTURE_GEN);
+            } else {
+                gSPClearGeometryMode(gMasterDisp++, G_TEXTURE_GEN);
+            }
+            if (model->profile == COOP_MODEL_ANDROSS_MECHANICAL) {
+                // Native exposed mechanical face meshes; hands remain attached to their skeleton.
+                if (limb == 59) *dList = (Gfx*) D_ANDROSS_C004860;
+                if (limb == 5) *dList = (Gfx*) D_ANDROSS_C002B20;
+                if (limb == 6) *dList = (Gfx*) D_ANDROSS_C002F00;
+            }
+            break;
+        case COOP_MODEL_SHOGUN:
+        case COOP_MODEL_SHOGUN_ESCORT:
+            if (limb == 17) *dList = (Gfx*) D_SY_6014BD0;
+            if (limb == 4) *dList = model->profile == COOP_MODEL_SHOGUN ? (Gfx*) D_SY_6013600 : NULL;
+            if (model->profile == COOP_MODEL_SHOGUN_ESCORT) {
+                RCP_SetupDL(&gMasterDisp, SETUPDL_30);
+                gDPSetPrimColor(gMasterDisp++, 0, 0, 100, 100, 255, 255);
+            }
+            break;
+        default:
+            break;
+    }
+    return false;
+}
+static void Display_CoopModelParts(enum CoopShipProfile profile) {
+    if (profile == COOP_MODEL_LANDMASTER) {
+        Matrix_Push(&gGfxMatrix);
+        Matrix_Translate(gGfxMatrix, 0.0f, 51.0f, -10.0f, MTXF_APPLY);
+        Matrix_SetGfxMtx(&gMasterDisp);
+        gSPDisplayList(gMasterDisp++, aLandmasterCanonDL);
+        Matrix_Pop(&gGfxMatrix);
+    } else if (profile == COOP_MODEL_BLUE_MARINE) {
+        static const struct { const void* dl; Vec3f pos; } parts[] = {
+            { D_blue_marine_3006DE0, {0.0f, -4.5f, 1.2f} },
+            { D_blue_marine_3006C70, {0.0f, 2.0f, 40.0f} },
+            { D_blue_marine_3000AF0, {-19.0f, -3.6f, 1.2f} },
+            { D_blue_marine_3006AF0, {19.0f, -3.6f, 1.2f} }
+        };
+        for (int i = 0; i < ARRAY_COUNT(parts); i++) {
+            Matrix_Push(&gGfxMatrix);
+            Matrix_Translate(gGfxMatrix, parts[i].pos.x, parts[i].pos.y, parts[i].pos.z, MTXF_APPLY);
+            Matrix_SetGfxMtx(&gMasterDisp);
+            gSPDisplayList(gMasterDisp++, parts[i].dl);
+            Matrix_Pop(&gGfxMatrix);
+        }
+    } else if (profile == COOP_MODEL_DODORA) {
+        Matrix_Push(&gGfxMatrix);
+        for (int i = 0; i < 6; i++) {
+            Matrix_Translate(gGfxMatrix, 0.0f, 0.0f, 100.0f, MTXF_APPLY);
+            Matrix_SetGfxMtx(&gMasterDisp);
+            gSPDisplayList(gMasterDisp++, i == 5 ? aZoDodoraTailDL : aZoDodoraBodyDL);
+        }
+        Matrix_Pop(&gGfxMatrix);
+    } else if (profile == COOP_MODEL_GORGON) {
+        // Native arm segment meshes, attached in a neutral pose. No attack effects or boss state.
+        for (int arm = 0; arm < 3; arm++) {
+            Matrix_Push(&gGfxMatrix);
+            Matrix_RotateZ(gGfxMatrix, arm * 120.0f * M_DTOR, MTXF_APPLY);
+            Matrix_Translate(gGfxMatrix, 0.0f, 100.0f, -223.0f, MTXF_APPLY);
+            Matrix_RotateX(gGfxMatrix, 35.0f * M_DTOR, MTXF_APPLY);
+            for (int segment = 0; segment < 12; segment++) {
+                Matrix_Push(&gGfxMatrix);
+                Matrix_Scale(gGfxMatrix, segment == 11 ? 1.5f : 2.0f,
+                             segment == 11 ? 1.5f : 2.0f, segment == 11 ? 1.5f : 2.0f, MTXF_APPLY);
+                Matrix_SetGfxMtx(&gMasterDisp);
+                gSPDisplayList(gMasterDisp++, segment == 11 ? D_A6_600F1F0 : D_A6_6015EE0);
+                Matrix_Pop(&gGfxMatrix);
+                Matrix_Translate(gGfxMatrix, 0.0f, 0.0f, 125.0f, MTXF_APPLY);
+            }
+            Matrix_Pop(&gGfxMatrix);
+        }
+    }
+}
+static bool Display_CoopShip(Player* player) {
+    if (gVersusMode || Play_GetPlayerCount() < 2 || player->num < 0 ||
+        player->num >= ARRAY_COUNT(sCoopShipDrawContexts)) return false;
+    int human = Play_GetHumanPlayerNumber(player->num);
+    int ship = Display_GetCoopShip(player);
+    if (ship == COOP_SHIP_DEFAULT) ship = human == 1 ? COOP_SHIP_ARWING : COOP_SHIP_BILL;
+    if (ship < 0 || ship >= COOP_SHIP_COUNT) return false;
+    const CoopShipModel* model = &sCoopShipModels[ship];
+    if (model->model == NULL && model->skeleton == NULL) return false;
+    Vec3f joints[100] = { 0 };
+    Limb** skeleton = NULL;
+    if (model->skeleton != NULL) {
+        skeleton = LOAD_ASSET(model->skeleton);
+        Animation* animation = LOAD_ASSET(model->animation);
+        if (skeleton == NULL || skeleton[0] == NULL || animation == NULL || animation->frameCount <= 0 ||
+            animation->limbCount >= ARRAY_COUNT(joints)) return false;
+        int limbs = 0;
+        while (limbs < ARRAY_COUNT(joints) && skeleton[limbs] != NULL) limbs++;
+        if (limbs >= ARRAY_COUNT(joints) || limbs > animation->limbCount) return false;
+        int frame = (gGameFrameCount / 2) % animation->frameCount;
+        Animation_GetFrameData(animation, frame, joints);
+    } else if (LOAD_ASSET(model->model) == NULL) {
+        return false;
+    }
+    Matrix_Push(&gGfxMatrix);
+    Matrix_Scale(gGfxMatrix, model->scale, model->scale, model->scale, MTXF_APPLY);
+    Matrix_RotateY(gGfxMatrix, model->yaw * M_DTOR, MTXF_APPLY);
+    Matrix_SetGfxMtx(&gMasterDisp);
+    RCP_SetupDL(&gMasterDisp, model->profile == COOP_MODEL_PEPPER ? SETUPDL_23 : SETUPDL_29);
+    gDPSetPrimColor(gMasterDisp++, 0, 0, 255, 255, 255, 255);
+    if (model->profile == COOP_MODEL_MOTHERSHIP) {
+        gDPSetPrimColor(gMasterDisp++, 0, 0, 40, 40, 255, 255);
+    }
+    if (skeleton != NULL) {
+        // Root motion stays local to the cosmetic pose; the player's live position is untouched.
+        CoopShipDrawContext* context = &sCoopShipDrawContexts[player->num];
+        context->model = model;
+        Animation_DrawSkeleton(1, skeleton, joints, Display_CoopModelLimb, NULL, context, &gIdentityMatrix);
+    } else {
+        gSPDisplayList(gMasterDisp++, model->model);
+    }
+    Display_CoopModelParts(model->profile);
+    Matrix_Pop(&gGfxMatrix);
+    RCP_SetupDL(&gMasterDisp, SETUPDL_29);
+    return true;
 }
 
 void Display_Arwing(Player* player, s32 reflectY) {
@@ -751,7 +983,7 @@ void Display_Arwing(Player* player, s32 reflectY) {
         Matrix_MultVec3f(gGfxMatrix, &sp4C, &D_display_801613E0[1]);
     }
 
-    if (player->alternateView && (gLevelMode == LEVELMODE_ON_RAILS) &&
+    if (player->alternateView && (gPlayerNum == player->num) && (gLevelMode == LEVELMODE_ON_RAILS) &&
         (fabsf(player->trueZpos + gPathProgress - player->cam.eye.z) < 10.0f)) {
         if (reflectY == 0) {
             sDrawCockpit = true;
@@ -763,7 +995,8 @@ void Display_Arwing(Player* player, s32 reflectY) {
             Matrix_Pop(&gGfxMatrix);
         }
     } else {
-        if (gVersusMode) {
+        if (Display_CoopShip(player)) {
+        } else if (gVersusMode) {
             if ((player->arwing.rightWingState == WINGSTATE_INTACT) &&
                 (player->arwing.leftWingState == WINGSTATE_INTACT)) {
                 gSPDisplayList(gMasterDisp++, D_versus_300EE80);
@@ -790,6 +1023,9 @@ void Display_Arwing(Player* player, s32 reflectY) {
 
 // Arwing only
 void Display_Reticle(Player* player) {
+#ifdef STARSHIP_RTX_PREVIEW
+    gDPNoOpTag(gMasterDisp++, GFX_OBSERVER_OVERLAY_BEGIN);
+#endif
     Vec3f* translate;
     s32 i;
 
@@ -799,6 +1035,13 @@ void Display_Reticle(Player* player) {
         for (i = 0; i < 2; i++) {
             FrameInterpolation_RecordOpenChild("Reticle", (player->num << 16) + i);
             translate = &D_display_801613E0[i];
+            Vec3f mouseTarget, mouseView;
+            if (Player_MouseTurretTarget(player, &mouseTarget, &mouseView)) {
+                float depth = i == 0 ? 1200.0f : 2400.0f;
+                D_display_801613E0[i].x=mouseView.x*depth/2400.0f;
+                D_display_801613E0[i].y=mouseView.y*depth/2400.0f;
+                D_display_801613E0[i].z=-depth;
+            }
             Matrix_Push(&gGfxMatrix);
             Matrix_Translate(gGfxMatrix, translate->x, translate->y, translate->z, MTXF_APPLY);
 
@@ -828,9 +1071,24 @@ void Display_Reticle(Player* player) {
             FrameInterpolation_RecordCloseChild();
         }
     }
+
+#ifdef STARSHIP_RTX_PREVIEW
+    gDPNoOpTag(gMasterDisp++, GFX_OBSERVER_OVERLAY_END);
+#endif
 }
 
 void Display_DrawPlayer(Player* player, s32 reflectY) {
+#ifdef STARSHIP_RTX_PREVIEW
+    if (player->form != FORM_ON_FOOT) gDPNoOpTag(gMasterDisp++, GFX_OBSERVER_METAL_BEGIN);
+#endif
+    if (player->form != FORM_ARWING && !gVersusMode && (Play_GetPlayerCount() >= 2 && !gVersusMode) &&
+        Display_GetCoopShip(player) != COOP_SHIP_DEFAULT) {
+        Display_Arwing(player, reflectY);
+#ifdef STARSHIP_RTX_PREVIEW
+        gDPNoOpTag(gMasterDisp++, GFX_OBSERVER_METAL_END);
+#endif
+        return;
+    }
     switch (player->form) {
         case FORM_ARWING:
             Display_Arwing(player, reflectY);
@@ -845,9 +1103,17 @@ void Display_DrawPlayer(Player* player, s32 reflectY) {
             Display_OnFootCharacter(player);
             break;
     }
+
+#ifdef STARSHIP_RTX_PREVIEW
+    gDPNoOpTag(gMasterDisp++, GFX_OBSERVER_METAL_END);
+#endif
 }
 
 void Display_PlayerShadow_Draw(Player* player) {
+#ifdef STARSHIP_RTX_PREVIEW
+    gDPNoOpTag(gMasterDisp++, GFX_OBSERVER_SHADOW_BEGIN);
+#endif
+
     Math_SmoothStepToF(&sPlayerShadowing, player->shadowing, 1.0f, 10.0f, 0.0f);
     RCP_SetupDL(&gMasterDisp, SETUPDL_66);
     gDPSetPrimColor(gMasterDisp++, 0x00, 0x00, 0, 0, 0, (s32) sPlayerShadowing);
@@ -905,6 +1171,10 @@ void Display_PlayerShadow_Draw(Player* player) {
     }
 
     FrameInterpolation_RecordCloseChild();
+
+#ifdef STARSHIP_RTX_PREVIEW
+    gDPNoOpTag(gMasterDisp++, GFX_OBSERVER_SHADOW_END);
+#endif
 }
 
 void Display_DrawEngineGlow(EngineGlowColor color) {
@@ -925,7 +1195,15 @@ void Display_DrawEngineGlow(EngineGlowColor color) {
             gDPSetEnvColor(gMasterDisp++, 255, 64, 0, 255);
             break;
     }
+
+#ifdef STARSHIP_RTX_PREVIEW
+    gDPNoOpTag(gMasterDisp++, GFX_OBSERVER_ENGINE_BEGIN);
+#endif
     gSPDisplayList(gMasterDisp++, aOrbDL);
+#ifdef STARSHIP_RTX_PREVIEW
+    gDPNoOpTag(gMasterDisp++, GFX_OBSERVER_EMISSION_END);
+#endif
+
 }
 
 void Display_LandmasterEngineGlow_Draw(Player* player) {
@@ -952,6 +1230,9 @@ void Display_LandmasterEngineGlow_Draw(Player* player) {
         Matrix_Scale(gGfxMatrix, 0.9f * 0.9f, 0.9f * 0.63f, 1.0f, MTXF_APPLY);
     }
     Matrix_SetGfxMtx(&gMasterDisp);
+#ifdef STARSHIP_RTX_PREVIEW
+    gDPNoOpTag(gMasterDisp++, GFX_OBSERVER_ENGINE_SOURCE(player->num + 1));
+#endif
     Display_DrawEngineGlow(gLevelType);
     Matrix_Pop(&gGfxMatrix);
 
@@ -1042,6 +1323,11 @@ void Display_UnusedShield(Player* player) {
     }
 }
 
+static void Display_CoopLaserColor(int tier, int alpha) {
+    uint8_t red, green, blue; CoopLaser_Color(tier, &red, &green, &blue);
+    gDPSetPrimColor(gMasterDisp++, 0, 0, (red + 255) / 2, (green + 255) / 2, (blue + 255) / 2, alpha);
+    gDPSetEnvColor(gMasterDisp++, red, green, blue, alpha);
+}
 void Display_ArwingLaserCharge(Player* player) {
     Vec3f spC4 = { 0.0f, -5.0f, 60.0f };
     Vec3f spB8 = { 0.0f, -14.0f, 60.0f };
@@ -1061,16 +1347,16 @@ void Display_ArwingLaserCharge(Player* player) {
             Matrix_MultVec3f(gCalcMatrix, &spC4, &sp94);
         }
 
-        
+
         Matrix_Push(&gGfxMatrix);
-        
+
         sp80 = gChargeTimers[player->num] / 20.0f;
-        
+
         Matrix_Translate(gGfxMatrix, sp94.x, sp94.y, sp94.z, MTXF_NEW);
         Matrix_Scale(gGfxMatrix, sp80, sp80, 1.0f, MTXF_APPLY);
-        
+
         FrameInterpolation_RecordOpenChild("ArwingLaserCharge", player->num);
-        
+
         Matrix_Push(&gGfxMatrix);
 
         if (player->alternateView && (gLevelMode == LEVELMODE_ON_RAILS)) {
@@ -1098,14 +1384,21 @@ void Display_ArwingLaserCharge(Player* player) {
             }
         } else {
             gDPSetEnvColor(gMasterDisp++, 0, 255, 0, 128);
+            if ((Play_GetPlayerCount() >= 2 && !gVersusMode)) Display_CoopLaserColor(gLaserStrength[player->num], 128);
         }
 
+#ifdef STARSHIP_RTX_PREVIEW
+        gDPNoOpTag(gMasterDisp++, GFX_OBSERVER_LASER_SOURCE(2000 + player->num));
+#endif
         Matrix_RotateZ(gGfxMatrix, gGameFrameCount * 53.0f * M_DTOR, MTXF_APPLY);
         Matrix_SetGfxMtx(&gMasterDisp);
         gSPDisplayList(gMasterDisp++, aStarDL);
         Matrix_RotateZ(gGfxMatrix, gGameFrameCount * -53.0f * 2.0f * M_DTOR, MTXF_APPLY);
         Matrix_SetGfxMtx(&gMasterDisp);
         gSPDisplayList(gMasterDisp++, aStarDL);
+#ifdef STARSHIP_RTX_PREVIEW
+        gDPNoOpTag(gMasterDisp++, GFX_OBSERVER_EMISSION_END);
+#endif
         Matrix_Pop(&gGfxMatrix);
 
         FrameInterpolation_RecordCloseChild();
@@ -1138,11 +1431,15 @@ void Display_ArwingLaserCharge(Player* player) {
         if (player->arwing.laserGunsYpos > -8.0f) {
             laserStrength = LASERS_SINGLE;
         }
+        bool coopLaser = (Play_GetPlayerCount() >= 2 && !gVersusMode) && !gVersusMode;
+        int tier = gLaserStrength[player->num];
+        if (coopLaser) laserStrength = CoopLaser_IsTwin(tier) && player->arwing.laserGunsYpos <= -8.0f ? LASERS_TWIN : LASERS_SINGLE;
 
         switch (laserStrength) {
             case LASERS_SINGLE:
                 gDPSetPrimColor(gMasterDisp++, 0x00, 0x00, 192, 255, 192, 128);
                 gDPSetEnvColor(gMasterDisp++, 64, 255, 64, 128);
+                if (coopLaser) Display_CoopLaserColor(tier, 128);
                 if (player->alternateView && (gLevelMode == LEVELMODE_ON_RAILS)) {
                     Matrix_MultVec3f(gCalcMatrix, &spB8, &sp94);
                 } else {
@@ -1176,6 +1473,7 @@ void Display_ArwingLaserCharge(Player* player) {
                     gDPSetEnvColor(gMasterDisp++, 128, 128, 255, 160);
                 }
                 Matrix_MultVec3f(gCalcMatrix, &spAC, &sp94);
+                if (coopLaser) Display_CoopLaserColor(tier, 160);
                 Matrix_MultVec3f(gCalcMatrix, &spA0, &sp88);
 
                 // @port: Tag the transform.
@@ -1252,8 +1550,12 @@ void Display_LandmasterLaserCharge(Player* player) {
             }
         } else {
             gDPSetEnvColor(gMasterDisp++, 0, 255, 0, 128);
+            if ((Play_GetPlayerCount() >= 2 && !gVersusMode)) Display_CoopLaserColor(gLaserStrength[player->num], 128);
         }
 
+#ifdef STARSHIP_RTX_PREVIEW
+        gDPNoOpTag(gMasterDisp++, GFX_OBSERVER_LASER_SOURCE(2000 + player->num));
+#endif
         Matrix_RotateZ(gGfxMatrix, gGameFrameCount * 53.0f * M_DTOR, MTXF_APPLY);
         Matrix_SetGfxMtx(&gMasterDisp);
         gSPDisplayList(gMasterDisp++, aStarDL);
@@ -1262,6 +1564,9 @@ void Display_LandmasterLaserCharge(Player* player) {
         Matrix_SetGfxMtx(&gMasterDisp);
         gSPDisplayList(gMasterDisp++, aStarDL);
 
+#ifdef STARSHIP_RTX_PREVIEW
+        gDPNoOpTag(gMasterDisp++, GFX_OBSERVER_EMISSION_END);
+#endif
         Matrix_Pop(&gGfxMatrix);
         Matrix_Scale(gGfxMatrix, 0.5f, 0.5f, 1.0f, MTXF_APPLY);
 
@@ -1452,7 +1757,70 @@ bool Display_CheckPlayerVisible(s32 index, s32 reflectY) {
 // unused
 s32 D_display_800CA2E8[16] = { 60, 40, 20, 20, 20, 20, 20, 20, 0, 0, 0, 0, 0, 0, 0, 0 };
 
+bool Display_GetCoopWingmanPose(int role, Player* pose) {
+    static Player history[46];
+    static int frame = -1, state = -1, csFrame = -1, cursor, level = -1, started;
+    if (!gPlayer || !pose) return false;
+    Player* leader = &gPlayer[0];
+    bool cutscene = leader->state == PLAYERSTATE_LEVEL_INTRO || leader->state == PLAYERSTATE_LEVEL_COMPLETE ||
+                    leader->state == PLAYERSTATE_START_360;
+    if (gVersusMode || Play_GetPlayerCount() < 2 || role<1 || role>=Play_GetPlayerCount() || !cutscene ||
+        !CoopNetwork_HumanPresent(Play_GetHumanPlayerNumber(role)) ||
+        gPlayer[role].state == PLAYERSTATE_DOWN) {
+        if(!cutscene || level!=gCurrentLevel)frame=state=csFrame=-1;
+        return false;
+    }
+    if (level!=gCurrentLevel || state != leader->state || gCsFrameCount < csFrame || frame < 0 || gGameFrameCount < frame) {
+        for (int j = 0; j < ARRAY_COUNT(history); j++) history[j] = *leader;
+        cursor = 0; started = gGameFrameCount;
+    } else if (gGameFrameCount != frame) {
+        cursor = (cursor + 1) % ARRAY_COUNT(history);
+        history[cursor] = *leader;
+    }
+    frame = gGameFrameCount; state = leader->state; csFrame = gCsFrameCount;level=gCurrentLevel;
+    int delay = role == 1 ? 45 : 15;
+    // Gradually introduce the delay: a freshly filled history must not freeze
+    // a guest in its first pose while the leader starts to fly away.
+    float entry = MIN((gGameFrameCount - started) / 90.0f, 1.0f);
+    float blend = entry * entry * (3.0f - 2.0f * entry);
+    float lag = delay * blend;
+    int whole = (int) lag;
+    float fraction = lag - whole;
+    *pose = history[(cursor + ARRAY_COUNT(history) - whole) % ARRAY_COUNT(history)];
+    Player* older = &history[(cursor + ARRAY_COUNT(history) - whole - 1) % ARRAY_COUNT(history)];
+    pose->pos.x += (older->pos.x - pose->pos.x) * fraction;
+    pose->pos.y += (older->pos.y - pose->pos.y) * fraction;
+    pose->pos.z += (older->pos.z - pose->pos.z) * fraction;
+    pose->trueZpos += (older->trueZpos - pose->trueZpos) * fraction;
+    pose->num = role;
+    // Own the hidden pose too; falling back draws a stale gameplay ship at departures.
+    if (!pose->draw) return true;
+    if (gPlayer[role].state != PLAYERSTATE_INIT) {
+        pose->arwing.rightWingState = gPlayer[role].arwing.rightWingState;
+        pose->arwing.leftWingState = gPlayer[role].arwing.leftWingState;
+    }
+    pose->shields = gPlayer[role].shields;
+    pose->damage = pose->hitTimer = pose->dmgEffect = pose->dmgEffectTimer = 0;
+    pose->xShake = pose->damageShake = 0;
+    // Native ships face -Z. Rotate a small above/behind formation offset with the leader.
+    float phase = (gGameFrameCount - started) * 0.045f + Play_GetHumanPlayerNumber(role) * 1.7f;
+    // Small independent hover/bank corrections keep held comms and idle flight alive.
+    // Ease forward from behind the formation, rather than lifting the ship into frame.
+    Vec3f offset = { (role == 2 ? -180.0f : role == 3 ? 180.0f : 0.0f) + sinf(phase * 0.7f) * 4.0f * blend,
+                    (role == 1 ? 90.0f : 180.0f) + sinf(phase) * 7.0f * blend,
+                    320.0f + 240.0f * (1.0f - blend) }, rotated;
+    if (pose->form == FORM_ARWING) pose->rockAngle += sinf(phase * 0.8f) * 1.2f * blend;
+    Matrix_RotateY(gCalcMatrix, (pose->yRot_114 + pose->rot.y) * M_DTOR, MTXF_NEW);
+    Matrix_RotateX(gCalcMatrix, -(pose->xRot_120 + pose->rot.x + pose->aerobaticPitch) * M_DTOR, MTXF_APPLY);
+    Matrix_MultVec3fNoTranslate(gCalcMatrix, &offset, &rotated);
+    pose->pos.x += rotated.x; pose->pos.y += rotated.y;
+    pose->pos.z += rotated.z; pose->trueZpos += rotated.z;
+    return true;
+}
+
 void Display_Player_Update(Player* player, s32 reflectY) {
+    Player wingmanPose;
+    if (player->num > 0 && Display_GetCoopWingmanPose(player->num, &wingmanPose)) player = &wingmanPose;
     s32 i;
     Vec3f sp50 = { 0.0f, 0.0f, 0.0f };
 
@@ -1658,13 +2026,16 @@ void Display_ActorMarks(void) {
     s32 i;
     f32 var_fs0;
 
+#ifdef STARSHIP_RTX_PREVIEW
+    gDPNoOpTag(gMasterDisp++, GFX_OBSERVER_OVERLAY_BEGIN);
+#endif
     if ((gGameFrameCount & 4) == 0) {
         RCP_SetupDL_40();
 
         for (i = 0; i < ARRAY_COUNT(gTeamArrowsViewPos); i++) {
             if (gTeamArrowsViewPos[i].z < 0.0f) {
                 FrameInterpolation_RecordOpenChild("ActorMarks", i);
-                
+
                 var_fs0 = (VEC3F_MAG(&gTeamArrowsViewPos[i])) * 0.0015f;
                 if (var_fs0 > 100.0f) {
                     var_fs0 = 100.0f;
@@ -1698,15 +2069,22 @@ void Display_ActorMarks(void) {
         }
         gDPSetTextureFilter(gMasterDisp++, G_TF_BILERP);
     }
+#ifdef STARSHIP_RTX_PREVIEW
+    gDPNoOpTag(gMasterDisp++, GFX_OBSERVER_OVERLAY_END);
+#endif
 }
 
 void Display_LockOnIndicator(void) {
+#ifdef STARSHIP_RTX_PREVIEW
+    gDPNoOpTag(gMasterDisp++, GFX_OBSERVER_OVERLAY_BEGIN);
+#endif
     s32 i;
     s32 j;
     f32 var_fs0;
 
-    for (i = 0; i < gCamCount; i++) {
-        if (gLockOnTargetViewPos[i].z < 0.0f) {
+    for (i = 0; i < Play_GetPlayerCount(); i++) {
+        if ((gLockOnTargetViewPos[i].z < 0.0f) &&
+            ((Play_GetPlayerCount() == gCamCount) || (i == gPlayerNum))) {
             var_fs0 = VEC3F_MAG(&gLockOnTargetViewPos[i]);
             if (var_fs0 < 20000.0f) {
                 FrameInterpolation_RecordOpenChild("LockOnIndicator", i);
@@ -1738,19 +2116,25 @@ void Display_LockOnIndicator(void) {
             }
         }
     }
-    for (j = 0; j < gCamCount; j++) {
+    for (j = 0; j < Play_GetPlayerCount(); j++) {
         gLockOnTargetViewPos[j].x = gLockOnTargetViewPos[j].y = 0.f;
         gLockOnTargetViewPos[j].z = 100.0f;
     }
+#ifdef STARSHIP_RTX_PREVIEW
+    gDPNoOpTag(gMasterDisp++, GFX_OBSERVER_OVERLAY_END);
+#endif
 }
 
 void Display_SetupPlayerSfxPos(Player* player) {
     Vec3f sp2C;
     Vec3f sp20;
 
-    sp20.x = player->pos.x;
-    sp20.y = player->pos.y;
-    sp20.z = player->trueZpos;
+    Player wingmanPose;
+    Player* rendered = player;
+    if (player->num > 0 && Display_GetCoopWingmanPose(player->num, &wingmanPose)) rendered = &wingmanPose;
+    sp20.x = rendered->pos.x;
+    sp20.y = rendered->pos.y;
+    sp20.z = rendered->trueZpos;
     sp2C.x = player->sfxSource[0];
     sp2C.y = player->sfxSource[1];
     sp2C.z = player->sfxSource[2];
@@ -1832,6 +2216,13 @@ void Display_Update(void) {
     Player* player;
     Player* camPlayer = &gPlayer[gPlayerNum];
 
+    // Marker positions belong to this camera and this frame, including frames
+    // when the flashing letters are hidden.
+    for (i = 0; i < ARRAY_COUNT(gTeamArrowsViewPos); i++) {
+        gTeamArrowsViewPos[i].x = gTeamArrowsViewPos[i].y = 0.0f;
+        gTeamArrowsViewPos[i].z = 100.0f;
+    }
+
     sDrawCockpit = false;
 
     // @port: Display player's face at all times.
@@ -1849,7 +2240,7 @@ void Display_Update(void) {
     CALL_EVENT(DisplayPreUpdateEvent);
 
     Matrix_Push(&gGfxMatrix);
-    if ((gCurrentLevel == LEVEL_AQUAS) && (gPlayer[0].state == PLAYERSTATE_ACTIVE)) {
+    if ((gCurrentLevel == LEVEL_AQUAS) && (camPlayer->state == PLAYERSTATE_ACTIVE)) {
         Math_SmoothStepToF(&gCamDistortion, 0.01f, 0.2f, 0.002f, 0.0f);
     } else {
         Math_SmoothStepToF(&gCamDistortion, 0.0f, 0.2f, 0.002f, 0.0f);
@@ -1860,6 +2251,7 @@ void Display_Update(void) {
     Matrix_Scale(gGfxMatrix, 1.0f + gCamDistortion, 1.0f - gCamDistortion, 1.0f, MTXF_APPLY);
     Matrix_Push(&gGfxMatrix);
     Camera_SetupLights(camPlayer);
+    Display_PrepareLaserLights();
     Lights_SetOneLight(&gMasterDisp, gLight1x, gLight1y, gLight1z, gLight1R, gLight1G, gLight1B, gAmbientR, gAmbientG,
                        gAmbientB);
 
@@ -1934,18 +2326,23 @@ void Display_Update(void) {
     tempVec.y = 100.0f;
     tempVec.z = 0.0f;
     Matrix_MultVec3f(gCalcMatrix, &tempVec, &playerCamUp);
-    if (gStarCount != 0) {
-        gStarfieldRoll = DEG_TO_RAD(gPlayer[0].camRoll);
+    // Space backdrops need the current view even when stars are temporarily hidden.
+    gStarfieldRoll = DEG_TO_RAD(camPlayer->camRoll);
+    if (gStarCount != 0 || gLevelType == LEVELTYPE_SPACE) {
         Camera_SetStarfieldPos(gPlayCamEye.x, gPlayCamEye.y, gPlayCamEye.z, gPlayCamAt.x, gPlayCamAt.y, gPlayCamAt.z);
-        Background_DrawStarfield();
     }
+    if (gStarCount != 0) Background_DrawStarfield();
 
     Background_DrawBackdrop();
     Background_DrawSun();
-    
+
     Matrix_Push(&gGfxMatrix);
     Matrix_LookAt(gGfxMatrix, gPlayCamEye.x, gPlayCamEye.y, gPlayCamEye.z, gPlayCamAt.x, gPlayCamAt.y, gPlayCamAt.z,
                   playerCamUp.x, playerCamUp.y, playerCamUp.z, MTXF_APPLY);
+#ifdef STARSHIP_RTX_PREVIEW
+    Matrix_SetGfxMtx(&gMasterDisp);
+    gDPNoOpTag(gMasterDisp++, GFX_OBSERVER_CAMERA);
+#endif
 
     if ((gLevelType == LEVELTYPE_PLANET) || (gCurrentLevel == LEVEL_BOLSE)) {
         if ((gCurrentLevel == LEVEL_TITANIA) &&
@@ -1965,7 +2362,7 @@ void Display_Update(void) {
     Lights_SetOneLight(&gMasterDisp, gLight2x, gLight2y, gLight2z, gLight2R, gLight2G, gLight2B, gAmbientR, gAmbientG,
                        gAmbientB);
 
-    for (i = 0, player = &gPlayer[0]; i < gCamCount; i++, player++) {
+    for (i = 0, player = &gPlayer[0]; i < Play_GetPlayerCount(); i++, player++) {
         playerPos.x = player->pos.x;
         playerPos.y = player->pos.y;
         playerPos.z = player->trueZpos;
@@ -1981,7 +2378,10 @@ void Display_Update(void) {
                            gAmbientG, gAmbientB);
         Matrix_Push(&gGfxMatrix);
         Matrix_Scale(gGfxMatrix, 1.0f, -1.0f, 1.0f, MTXF_APPLY);
-        for (i = 0, player = &gPlayer[0]; i < gCamCount; i++, player++) {
+#ifdef STARSHIP_RTX_PREVIEW
+        gDPNoOpTag(gMasterDisp++, GFX_OBSERVER_REFLECTION_BEGIN);
+#endif
+        for (i = 0, player = &gPlayer[0]; i < Play_GetPlayerCount(); i++, player++) {
             playerPos.x = player->pos.x;
             playerPos.y = player->pos.y;
             playerPos.z = player->trueZpos;
@@ -1989,6 +2389,10 @@ void Display_Update(void) {
             Display_Player_Update(player, 1);
             FrameInterpolation_RecordCloseChild();
         }
+
+#ifdef STARSHIP_RTX_PREVIEW
+        gDPNoOpTag(gMasterDisp++, GFX_OBSERVER_REFLECTION_END);
+#endif
         Matrix_Pop(&gGfxMatrix);
     }
 
@@ -2002,8 +2406,15 @@ void Display_Update(void) {
     if ((gGroundSurface == SURFACE_WATER) && (gPlayer[0].state != PLAYERSTATE_LEVEL_INTRO)) {
         Matrix_Push(&gGfxMatrix);
         Matrix_Scale(gGfxMatrix, 1.0f, -1.0f, 1.0f, MTXF_APPLY);
+#ifdef STARSHIP_RTX_PREVIEW
+        gDPNoOpTag(gMasterDisp++, GFX_OBSERVER_REFLECTION_BEGIN);
+#endif
         gReflectY = -1;
         PlayerShot_DrawAll();
+
+#ifdef STARSHIP_RTX_PREVIEW
+        gDPNoOpTag(gMasterDisp++, GFX_OBSERVER_REFLECTION_END);
+#endif
         Matrix_Pop(&gGfxMatrix);
     }
 
@@ -2012,13 +2423,20 @@ void Display_Update(void) {
     if ((gGroundSurface == SURFACE_WATER) && (gPlayer[0].state != PLAYERSTATE_LEVEL_INTRO)) {
         Matrix_Push(&gGfxMatrix);
         Matrix_Scale(gGfxMatrix, 1.0f, -1.0f, 1.0f, MTXF_APPLY);
-        for (i = 0, player = &gPlayer[0]; i < gCamCount; i++, player++) {
+#ifdef STARSHIP_RTX_PREVIEW
+        gDPNoOpTag(gMasterDisp++, GFX_OBSERVER_REFLECTION_BEGIN);
+#endif
+        for (i = 0, player = &gPlayer[0]; i < Play_GetPlayerCount(); i++, player++) {
             if (sPlayersVisible[i]) {
                 Display_PlayerFeatures(player);
                 Display_ArwingWingTrail_Update(player);
             }
-            Matrix_Pop(&gGfxMatrix);
         }
+
+#ifdef STARSHIP_RTX_PREVIEW
+        gDPNoOpTag(gMasterDisp++, GFX_OBSERVER_REFLECTION_END);
+#endif
+        Matrix_Pop(&gGfxMatrix);
     }
 
     if (gCurrentLevel == LEVEL_AQUAS) {
@@ -2038,7 +2456,7 @@ void Display_Update(void) {
 
     gReflectY = 1;
 
-    for (i = 0, player = &gPlayer[0]; i < gCamCount; i++, player++) {
+    for (i = 0, player = &gPlayer[0]; i < Play_GetPlayerCount(); i++, player++) {
         if (sPlayersVisible[i]) {
             Display_PlayerShadow_Update(player);
             Display_PlayerFeatures(player);
@@ -2056,6 +2474,16 @@ void Display_Update(void) {
     }
 
     BonusText_DrawAll();
+    if ((Play_GetPlayerCount() >= 2 && !gVersusMode)) {
+        for(int role=0;role<Play_GetPlayerCount();role++) {
+        if(role==gPlayerNum)continue;
+        Player* partner = &gPlayer[role];
+        Vec3f position = { partner->pos.x, partner->pos.y + 80.0f, partner->trueZpos + gPathProgress };
+        Vec3f viewPosition;
+        Matrix_MultVec3f(gGfxMatrix, &position, &viewPosition);
+        HUD_SetCoopPartnerView(gPlayerNum, partner->num, &viewPosition);
+        }
+    }
     Matrix_Pop(&gGfxMatrix);
     Display_ActorMarks();
     Display_LockOnIndicator();
@@ -2064,7 +2492,7 @@ void Display_Update(void) {
         Display_CockpitGlass();
     }
 
-    for (i = 0, player = &gPlayer[0]; i < gCamCount; i++, player++) {
+    for (i = 0, player = &gPlayer[0]; i < Play_GetPlayerCount(); i++, player++) {
         if (sPlayersVisible[i]) {
             if (gShowReticles[i]) {
                 Display_Reticle(player);
@@ -2084,7 +2512,13 @@ void Display_Update(void) {
     Background_DrawLensFlare();
 
     if ((gCamCount != 1) && ((camPlayer->state == PLAYERSTATE_ACTIVE) || (camPlayer->state == PLAYERSTATE_U_TURN))) {
-        HUD_Draw();
+        #ifdef STARSHIP_RTX_PREVIEW
+    gDPNoOpTag(gMasterDisp++, GFX_OBSERVER_OVERLAY_BEGIN);
+#endif
+    HUD_Draw();
+#ifdef STARSHIP_RTX_PREVIEW
+    gDPNoOpTag(gMasterDisp++, GFX_OBSERVER_OVERLAY_END);
+#endif
         HUD_EdgeArrows_Update();
     }
 

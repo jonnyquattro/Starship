@@ -59,3 +59,11 @@ src/cn/
 
 properties.h
 mods*/
+# Local RTX runtime, generated shaders and investigation artifacts
+/rtx-runtime/
+/x64/
+/.cache/
+*.spv
+*.exe
+*.dll
+*.obj

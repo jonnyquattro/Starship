@@ -1,4 +1,5 @@
 #include "sys.h"
+#include "port/network/CoopNetwork.h"
 #include "sf64audio_external.h"
 
 #include <functions.h>
@@ -230,22 +231,30 @@ void Graphics_ThreadEntry(void* arg0) {
 }
 
 void Graphics_ThreadUpdate() {
+    static Gfx* sLastNetworkDisplayList = NULL;
 
     if (GfxDebuggerIsDebugging()) {
         Graphics_PushFrame(gGfxPool->masterDL);
         return;
     }
 
-    gSysFrameCount++;
-    Graphics_InitializeTask(gSysFrameCount);
     Controller_UpdateInput();
     Controller_ReadData();
+    if (!CoopNetwork_BeforeFrame()) {
+        // Audio is local real-time work: reset handshakes and command queues must keep moving.
+        Audio_Update();
+        if (sLastNetworkDisplayList != NULL) Graphics_PushFrame(sLastNetworkDisplayList);
+        return;
+    }
+    gSysFrameCount++;
+    Graphics_InitializeTask(gSysFrameCount);
     Controller_Rumble();
     Main_SetVIMode();
     {
         __gSPSegment(gUnkDisp1++, 0, 0);
         gSPDisplayList(gMasterDisp++, gGfxPool->unkDL1);
         Game_Update();
+        CoopNetwork_AfterFrame();
         if (gStartNMI == 1) {
             Graphics_NMIWipe();
         }
@@ -261,6 +270,7 @@ void Graphics_ThreadUpdate() {
         GfxDebuggerDebugDisplayList(gGfxPool->masterDL);
     }
 
+    sLastNetworkDisplayList = gGfxPool->masterDL;
     Graphics_PushFrame(gGfxPool->masterDL);
 
     if (gFillScreen == 0) {

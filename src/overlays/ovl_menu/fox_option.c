@@ -1,3 +1,4 @@
+#include "port/network/CoopNetwork.h"
 /*
  * File: fox_option.c
  * System: Option
@@ -368,7 +369,7 @@ void Option_Setup(void) {
     s32 i;
 
     // @port: Force expert mode: Warning this
-    if (CVarGetInteger("gForceExpertMode", 0) == 1) {
+    if (CoopNetwork_GameSetting("gForceExpertMode", 0) == 1) {
         for (i = 0; i < ARRAY_COUNT(gSaveFile.save.data.planet); i++) {
             gSaveFile.save.data.planet[i].expertClear = 1;
             gSaveFile.save.data.planet[i].normalClear = 1;
@@ -397,7 +398,7 @@ void Option_Setup(void) {
             continue;
         }
         if (!(gSaveFile.save.data.planet[i].normalMedal & 1)) {
-            if (CVarGetInteger("gLevelSelector", 0) || CVarGetInteger("gSfxJukebox", 0)) {
+            if (CoopNetwork_GameSetting("gLevelSelector", 0) || CVarGetInteger("gSfxJukebox", 0)) {
                 enableExpertModes = true;
             } else {
                 enableExpertModes = false;

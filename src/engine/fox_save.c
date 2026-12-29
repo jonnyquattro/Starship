@@ -1,4 +1,5 @@
 #include "global.h"
+#include "port/network/CoopNetwork.h"
 
 SaveFile gSaveFile;
 
@@ -13,18 +14,18 @@ Save gDefaultSave = {
     99, // musicVolume
     99, // voiceVolume
     99, // sfxVolume
-    
+
     // rankNameEntry
-    'F', 'O', 'X', 
-    'P', 'E', 'P', 
-    'S', 'L', 'P', 
-    'F', 'A', 'L', 
-    'W', 'L', 'F', 
-    'L', 'O', 'N', 
-    'P', 'I', 'G', 
-    'A', 'N', 'R', 
-    'B', 'I', 'L', 
-    'K', 'A', 'T', 
+    'F', 'O', 'X',
+    'P', 'E', 'P',
+    'S', 'L', 'P',
+    'F', 'A', 'L',
+    'W', 'L', 'F',
+    'L', 'O', 'N',
+    'P', 'I', 'G',
+    'A', 'N', 'R',
+    'B', 'I', 'L',
+    'K', 'A', 'T',
 
     // rankingRoute
     1, 1, 1, 1, 1, 1, 1, 1, 1, 1,
@@ -36,21 +37,21 @@ Save gDefaultSave = {
     0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
 
     // stats
-    PLANET_STATS(100, PLANET_CORNERIA, false, false, false), 
-    PLANET_STATS(9, PLANET_SECTOR_Y, true, true, true), 
-    PLANET_STATS(9, PLANET_AQUAS, true, true, true), 
-    PLANET_STATS(9, PLANET_ZONESS, true, true, true), 
-    PLANET_STATS(9, PLANET_SECTOR_Z, true, true, true), 
-    PLANET_STATS(9, PLANET_AREA_6, true, true, true), 
-    PLANET_STATS(9, SAVE_SLOT_VENOM_2, true, true, true), 
+    PLANET_STATS(100, PLANET_CORNERIA, false, false, false),
+    PLANET_STATS(9, PLANET_SECTOR_Y, true, true, true),
+    PLANET_STATS(9, PLANET_AQUAS, true, true, true),
+    PLANET_STATS(9, PLANET_ZONESS, true, true, true),
+    PLANET_STATS(9, PLANET_SECTOR_Z, true, true, true),
+    PLANET_STATS(9, PLANET_AREA_6, true, true, true),
+    PLANET_STATS(9, SAVE_SLOT_VENOM_2, true, true, true),
 
-    PLANET_STATS(90, PLANET_CORNERIA, false, false, false), 
-    PLANET_STATS(9, PLANET_SECTOR_Y, true, false, false), 
-    PLANET_STATS(9, PLANET_KATINA, true, false, false), 
-    PLANET_STATS(9, PLANET_VENOM, true, false, false), 
-    PLANET_STATS(9, PLANET_MACBETH, true, false, false), 
-    PLANET_STATS(9, PLANET_AREA_6, true, false, false), 
-    PLANET_STATS(9, SAVE_SLOT_VENOM_2, true, false, false), 
+    PLANET_STATS(90, PLANET_CORNERIA, false, false, false),
+    PLANET_STATS(9, PLANET_SECTOR_Y, true, false, false),
+    PLANET_STATS(9, PLANET_KATINA, true, false, false),
+    PLANET_STATS(9, PLANET_VENOM, true, false, false),
+    PLANET_STATS(9, PLANET_MACBETH, true, false, false),
+    PLANET_STATS(9, PLANET_AREA_6, true, false, false),
+    PLANET_STATS(9, SAVE_SLOT_VENOM_2, true, false, false),
 
     PLANET_STATS(80, PLANET_CORNERIA, false, false, false),
     PLANET_STATS(9, PLANET_METEO, false, true, false),
@@ -60,7 +61,7 @@ Save gDefaultSave = {
     PLANET_STATS(9, PLANET_BOLSE, false, true, false),
     PLANET_STATS(9, SAVE_SLOT_VENOM_1, false, true, false),
 
-    PLANET_STATS(70, PLANET_CORNERIA, false, false, false), 
+    PLANET_STATS(70, PLANET_CORNERIA, false, false, false),
     PLANET_STATS(9, PLANET_METEO, false, false, true),
     PLANET_STATS(9, PLANET_FORTUNA, false, false, true),
     PLANET_STATS(9, PLANET_SECTOR_X, false, false, true),
@@ -68,7 +69,7 @@ Save gDefaultSave = {
     PLANET_STATS(9, PLANET_BOLSE, false, false, true),
     PLANET_STATS(9, SAVE_SLOT_VENOM_1, false, false, true),
 
-    PLANET_STATS(60, PLANET_CORNERIA, false, false, false), 
+    PLANET_STATS(60, PLANET_CORNERIA, false, false, false),
     PLANET_STATS(9, PLANET_METEO, true, false, true),
     PLANET_STATS(9, PLANET_FORTUNA, true, false, true),
     PLANET_STATS(9, PLANET_SECTOR_X, true, false, true),
@@ -76,7 +77,7 @@ Save gDefaultSave = {
     PLANET_STATS(9, PLANET_BOLSE, true, false, true),
     PLANET_STATS(9, SAVE_SLOT_VENOM_1, true, false, true),
 
-    PLANET_STATS(50, PLANET_CORNERIA, false, false, false), 
+    PLANET_STATS(50, PLANET_CORNERIA, false, false, false),
     PLANET_STATS(4, PLANET_METEO, false, true, true),
     PLANET_STATS(9, PLANET_FORTUNA, false, true, true),
     PLANET_STATS(9, PLANET_SECTOR_X, false, true, true),
@@ -84,7 +85,7 @@ Save gDefaultSave = {
     PLANET_STATS(9, PLANET_BOLSE, false, true, true),
     PLANET_STATS(9, SAVE_SLOT_VENOM_1, false, true, true),
 
-    PLANET_STATS(40, PLANET_CORNERIA, false, false, false), 
+    PLANET_STATS(40, PLANET_CORNERIA, false, false, false),
     PLANET_STATS(1, PLANET_METEO, true, true, false),
     PLANET_STATS(2, PLANET_FORTUNA, true, true, false),
     PLANET_STATS(9, PLANET_SECTOR_X, true, true, false),
@@ -115,7 +116,7 @@ Save gDefaultSave = {
     PLANET_STATS(1, PLANET_TITANIA, false, true, false),
     PLANET_STATS(1, PLANET_BOLSE, false, false, true),
     PLANET_STATS(4, SAVE_SLOT_VENOM_1, true, false, true),
-    
+
     // unk_EA
     0xFF,
 
@@ -141,6 +142,7 @@ u16 Save_Checksum(Save* arg0) {
 
 s32 Save_Write(void) {
     OSMesg sp1C;
+    if (CoopNetwork_IsClient()) return 0;
 
     gSaveFile.save.checksum = Save_Checksum(&gSaveFile.save);
     gSaveFile.backup = gSaveFile.save;

@@ -1,4 +1,6 @@
 #include "global.h"
+#include "port/network/CoopNetwork.h"
+#include <string.h>
 #include "assets/ast_titania.h"
 #include "prevent_bss_reordering.h"
 #include "src/port/interpolation/FrameInterpolation.h"
@@ -68,8 +70,36 @@ s32 sGroundMode;
 Mtx sGroundMtx[27];
 Vec3f D_i5_801C62D8;
 GroundObj sGroundList[20];
+static bool sCoopTerrainReceived;
+static float sCoopTerrainPath, sCoopTerrainScroll;
 Vec3fa D_i5_801C65B8[3][15][4];
 s32 D_i5_801C6E28[4][3];
+
+void Ground_CaptureCoopTerrain(CoopTitaniaGround* terrain) {
+    memcpy(terrain->heights, D_i5_801C1D48, sizeof(terrain->heights));
+    memcpy(terrain->xScale, D_i5_801C2448, sizeof(terrain->xScale));
+    memcpy(terrain->zScale, D_i5_801C24B8, sizeof(terrain->zScale));
+    terrain->width = D_i5_801BE740; terrain->depth = D_i5_801BE744;
+    terrain->scroll = D_i5_801C5C10; terrain->path = gPathProgress;
+    terrain->originX = D_i5_801C62D8.x; terrain->originY = D_i5_801C62D8.y; terrain->originZ = D_i5_801C62D8.z;
+    terrain->segment = D_i5_801C5C04; terrain->row = D_i5_801C5C08; terrain->mode = sGroundMode;
+}
+void Ground_UpdateCoopTerrainOffset(void) {
+    if (CoopNetwork_IsClient() && sCoopTerrainReceived)
+        D_i5_801C5C10 = sCoopTerrainScroll + gPathProgress - sCoopTerrainPath;
+}
+void Ground_ApplyCoopTerrain(const CoopTitaniaGround* terrain) {
+    memcpy(D_i5_801C1D48, terrain->heights, sizeof(terrain->heights));
+    memcpy(D_i5_801C2448, terrain->xScale, sizeof(terrain->xScale));
+    memcpy(D_i5_801C24B8, terrain->zScale, sizeof(terrain->zScale));
+    D_i5_801BE740 = terrain->width; D_i5_801BE744 = terrain->depth;
+    D_i5_801C62D8 = (Vec3f) { terrain->originX, terrain->originY, terrain->originZ };
+    D_i5_801C5C04 = terrain->segment; D_i5_801C5C08 = terrain->row;
+    D_i5_801C5C0C = 0; sGroundMode = terrain->mode;
+    sCoopTerrainPath = terrain->path; sCoopTerrainScroll = terrain->scroll; sCoopTerrainReceived = true;
+    Ground_UpdateCoopTerrainOffset();
+    Ground_801B5244(D_i5_801C5C04, D_i5_801C5C08);
+}
 
 bool Ground_List_Setup(TiTerrain* actor) {
     s32 i;
@@ -262,6 +292,7 @@ void Ground_801B4AA8(s32* arg0, s32* arg1) {
 }
 
 void Ground_Init(f32 x, f32 y, f32 z) {
+    sCoopTerrainReceived = false;
     GroundObj* ptr;
     s32 i;
     s32 k;
@@ -359,6 +390,7 @@ void Ground_801B5244(s32 arg0, s32 arg1) {
 }
 
 void Ground_801B58AC(Gfx** dList, f32 arg1) {
+    Ground_UpdateCoopTerrainOffset();
     s32 spC4;
     s32 temp_hi;
     s32 i;
@@ -442,6 +474,7 @@ void Ground_801B58AC(Gfx** dList, f32 arg1) {
         FrameInterpolation_ShouldInterpolateFrame(true);
     }
 
+    if (CoopNetwork_IsClient()) return;
     D_i5_801C5C10 += arg1;
 
     if ((sGroundMode & 1) && (D_i5_801C24B8[(D_i5_801C5C08 + 25) % 28] * 220.0f <= D_i5_801C5C10)) {

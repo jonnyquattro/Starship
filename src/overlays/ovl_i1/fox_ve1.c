@@ -1,3 +1,4 @@
+#include "port/network/CoopNetwork.h"
 /*
  * File: fox_ve1.c
  * System: Venom1
@@ -2510,6 +2511,7 @@ void Venom1_Ve1Golemech_SetShadow(Ve1Golemech* this) {
 }
 
 void Venom1_80198414(void) {
+    if (Radio_DeferSceneHandoff(1)) return;
     s32 i;
 
     for (i = TEAM_ID_FALCO; i < ARRAY_COUNT(gTeamShields); i++) {
@@ -2518,9 +2520,11 @@ void Venom1_80198414(void) {
         gSavedTeamShields[i] = gTeamShields[i];
     }
     gBgColor = 0xFFFF; // 248, 248, 248
-    gNextGameState = GSTATE_PLAY;
-    gNextLevel = LEVEL_VENOM_2;
-    gNextLevelPhase = 2;
+    if (!CoopNetwork_IsClient()) {
+        gNextGameState = GSTATE_PLAY;
+        gNextLevel = LEVEL_VENOM_2;
+        gNextLevelPhase = 2;
+    }
     D_ctx_80177C94 = gGoldRingCount[0];
     D_ctx_80177C9C = gPlayer[0].shields + 1;
     D_ctx_80177CA4 = gHitCount;
@@ -2591,4 +2595,25 @@ void Venom1_8019864C(PlayerShot* shot) {
 
 void Venom1_LevelStart(Player* player) {
     Venom1_LevelStart2(player);
+}
+
+void Venom1_CoopPresentation(CoopStagePresentation* data) {
+    for (int i = 0; i < ARRAY_COUNT(sGoleMechLimbInfo); i++) {
+        GoleMechLimbInfo* limb = &sGoleMechLimbInfo[i];
+        CoopGame_StageShorts(data, &limb->unk_00, 1);
+        CoopGame_StageShorts(data, limb->unk_02, ARRAY_COUNT(limb->unk_02));
+        CoopGame_StageVectors(data, limb->unk_0C, ARRAY_COUNT(limb->unk_0C));
+        for (int j = 0; j < ARRAY_COUNT(limb->unk_30); j++) {
+            CoopGame_StageAngles(data, &limb->unk_30[j].x, 3);
+        }
+        CoopGame_StageFloats(data, &limb->unk_60, 1);
+        CoopGame_StageFloats(data, &limb->unk_64, 1);
+        CoopGame_StageFloats(data, &limb->unk_68, 1);
+        CoopGame_StageFloats(data, &limb->unk_6C, 1);
+        CoopGame_StageFloats(data, &limb->unk_70, 1);
+        CoopGame_StageFloats(data, &limb->unk_74, 1);
+        CoopGame_StageFloats(data, &limb->unk_78, 1);
+        int flags = limb->flag; CoopGame_StageInts(data, &flags, 1);
+        if (data->mode == 1) limb->flag = (u16) flags;
+    }
 }

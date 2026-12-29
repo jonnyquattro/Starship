@@ -1,3 +1,4 @@
+#include "port/network/CoopNetwork.h"
 /*
  * File: fox_bo.c
  * System: Bolse
@@ -323,6 +324,7 @@ void Bolse_UpdateEventHandler(ActorEvent* this) {
                     break;
                 }
                 if (i == 3) {
+                    if (Radio_DeferSceneHandoff(0)) return;
                     this->state = 2;
                     player->state = PLAYERSTATE_ACTIVE;
                     return;
@@ -339,6 +341,7 @@ void Bolse_UpdateEventHandler(ActorEvent* this) {
             Math_SmoothStepToF(&player->camRoll, 0.0f, 0.1f, 0.2f, 0);
 
             if ((gControllerPress->button & START_BUTTON) || ((gAllRangeSpawnEvent + 300) == gAllRangeEventTimer)) {
+                if (Radio_DeferSceneHandoff(0)) return;
                 this->state = 2;
                 player->state = PLAYERSTATE_ACTIVE;
                 Camera_Update360(player, true);
@@ -392,6 +395,7 @@ void Bolse_UpdateEventHandler(ActorEvent* this) {
             }
 
             if (!this->timer_0BC) {
+                if (Radio_DeferSceneHandoff(0)) return;
                 gAllRangeEventTimer = 3000;
                 this->state = 2;
                 player->state = PLAYERSTATE_ACTIVE;
@@ -1299,6 +1303,7 @@ void Bolse_LevelStart(Player* player) {
                     gAmbientB = 30;
 
                     Radio_PlayMessage(gMsg_ID_11010, RCID_FOX);
+                Radio_QueueScenePlayerMessage(0);
             }
             break;
 
@@ -1315,6 +1320,7 @@ void Bolse_LevelStart(Player* player) {
             }
 
             if (gCsFrameCount == 270) {
+                if (Radio_DeferSceneHandoff(0)) return;
                 player->state = PLAYERSTATE_ACTIVE;
                 player->baseSpeed = gArwingSpeed;
                 player->unk_014 = 0.0001f;
@@ -1650,7 +1656,8 @@ void Bolse_LevelComplete(Player* player) {
             if (player->csTimer == 0) {
                 gFillScreenRed = gFillScreenGreen = gFillScreenBlue = 0;
                 gFillScreenAlphaTarget = 255;
-                if (gFillScreenAlpha == 255) {
+                if (gFillScreenAlpha == 255 && !CoopNetwork_IsClient()) {
+                    if (Radio_DeferSceneHandoff(1)) return;
                     gSavedGoldRingCount[0] = gGoldRingCount[0];
                     gNextGameState = GSTATE_PLAY;
                     gNextLevel = LEVEL_VENOM_1;
@@ -1686,6 +1693,7 @@ void Bolse_LevelComplete(Player* player) {
 
         case 620:
             Radio_PlayMessage(gMsg_ID_11200, RCID_FOX);
+                Radio_QueueScenePlayerMessage(1);
             break;
     }
 
@@ -2312,4 +2320,30 @@ void Bolse_DrawDynamicGround(void) {
 
     // @port Pop the transform id.
     FrameInterpolation_RecordCloseChild();
+}
+
+// Serialize only the stage-owned numeric inputs consumed by native rendering.
+void Bolse_CoopPresentation(CoopStagePresentation* data) {
+    CoopGame_StageFloats(data, &D_i4_8019EEC0, 1);
+    for (int i = 0; i < ARRAY_COUNT(D_i4_801A0488); i++) {
+        CoopGame_StageFloats(data, &D_i4_801A0488[i].unk_00, 1);
+        CoopGame_StageFloats(data, &D_i4_801A0488[i].unk_04, 1);
+        CoopGame_StageFloats(data, &D_i4_801A0488[i].unk_08, 1);
+        CoopGame_StageFloats(data, &D_i4_801A0488[i].unk_0C, 1);
+        CoopGame_StageFloats(data, &D_i4_801A0488[i].unk_10, 1);
+        CoopGame_StageFloats(data, &D_i4_801A0488[i].unk_14, 1);
+        CoopGame_StageInts(data, &D_i4_801A0488[i].unk_18, 1);
+    }
+}
+
+// The client skips boss AI, but native floor collision and attached actors use this matrix.
+void Bolse_CoopUpdatePresentation(void) {
+    Matrix_RotateY(&D_BO_8019EE80, gBosses[0].obj.rot.y * M_DTOR, MTXF_NEW);
+    if (gBosses[0].obj.status != OBJ_FREE && gBosses[0].obj.id == OBJ_BOSS_BO_BASE) {
+        Bolse_8018D9CC(); // Local electric beam vertex animation, no gameplay changes.
+    }
+    if (gBosses[1].obj.status != OBJ_FREE && gBosses[1].obj.id == OBJ_BOSS_BO_BASE_SHIELD) {
+        Lib_Texture_Scroll(aBoBaseShieldTex, 16, 16, 0);
+        Lib_Texture_Scroll(aBoBaseShieldTex, 16, 16, 0);
+    }
 }

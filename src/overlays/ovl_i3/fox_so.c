@@ -5,6 +5,7 @@
  */
 
 #include "global.h"
+#include "port/network/CoopReplica.h"
 #include "assets/ast_bg_planet.h"
 #include "assets/ast_solar.h"
 
@@ -1168,6 +1169,7 @@ void Solar_LevelStart(Player* player) {
 
             if (gCsFrameCount == 525) {
                 Radio_PlayMessage(gMsg_ID_10010, RCID_FOX);
+                Radio_QueueScenePlayerMessage(0);
             }
             if (gCsFrameCount == 550) {
                 Object_Kill(&gActors[5].obj, gActors[5].sfxSource);
@@ -1226,6 +1228,7 @@ void Solar_LevelStart(Player* player) {
             }
 
             if (gFillScreenAlpha == 255) {
+                if (Radio_DeferSceneHandoff(0)) return;
                 AUDIO_PLAY_BGM(NA_BGM_STAGE_SO);
                 player->pos.z = 0.0f;
                 player->baseSpeed = gArwingSpeed;
@@ -3043,6 +3046,10 @@ void Solar_SoVulkain_Draw(SoVulkain* this) {
     }
 
     if (this->health <= 0) {
+#ifdef STARSHIP_RTX_PREVIEW
+        gDPNoOpTag(gMasterDisp++,GFX_OBSERVER_ENGINE_SOURCE(9400+this->index));
+        gDPNoOpTag(gMasterDisp++,GFX_OBSERVER_ENGINE_BEGIN);
+#endif
         RCP_SetupDL_49();
         gDPSetPrimColor(gMasterDisp++, 0x00, 0x00, 255, 255, 255, 255);
         gDPSetEnvColor(gMasterDisp++, 255, 192, 0, 255);
@@ -3067,6 +3074,10 @@ void Solar_SoVulkain_Draw(SoVulkain* this) {
         }
 
         if (D_i3_801C2768[13] > 0.0f) {
+#ifdef STARSHIP_RTX_PREVIEW
+            gDPNoOpTag(gMasterDisp++,GFX_OBSERVER_ENGINE_SOURCE(9410+this->index));
+            gDPNoOpTag(gMasterDisp++,GFX_OBSERVER_ENGINE_BEGIN);
+#endif
             gDPSetPrimColor(gMasterDisp++, 0x00, 0x00, 255, 192, 64, 255);
             Matrix_Pop(&gGfxMatrix);
             Matrix_Push(&gGfxMatrix);
@@ -3091,6 +3102,9 @@ void Solar_SoVulkain_Draw(SoVulkain* this) {
             Matrix_SetGfxMtx(&gMasterDisp);
             gSPDisplayList(gMasterDisp++, D_BG_PLANET_20112C0);
         }
+#ifdef STARSHIP_RTX_PREVIEW
+        gDPNoOpTag(gMasterDisp++,GFX_OBSERVER_EMISSION_END);
+#endif
     }
 }
 
@@ -3406,6 +3420,7 @@ void Solar_LevelComplete(Player* player) {
                 gFillScreenRed = gFillScreenGreen = gFillScreenBlue = 0;
                 gFillScreenAlphaStep = 8;
                 if (gFillScreenAlpha == 255) {
+                    if (Radio_DeferSceneHandoff(1)) return;
                     Audio_StopPlayerNoise(0);
                     Audio_FadeOutAll(10);
                     player->state = PLAYERSTATE_NEXT;
@@ -3470,6 +3485,7 @@ void Solar_LevelComplete(Player* player) {
 
         case 1186:
             gShowLevelClearStatusScreen = true;
+            Radio_QueueScenePlayerMessage(1);
             break;
 
         case 1386:
@@ -3588,4 +3604,11 @@ void Solar_801A8DB8(Vec3f* pos, u32 sfxId, f32 zVel) {
             break;
         }
     }
+}
+
+// Rising wave height and velocity live outside the replicated actor pool.
+// Ambient surface ripples keep the native local animation clock.
+void Solar_CoopPresentation(CoopStagePresentation* data) {
+    CoopGame_StageFloats(data, D_ctx_801782E4, 17 * 17);
+    CoopGame_StageFloats(data, D_ctx_801782EC, 17 * 17);
 }

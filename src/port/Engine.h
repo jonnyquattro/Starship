@@ -66,6 +66,8 @@ float GameEngine_GetAspectRatio();
 uint8_t GameEngine_OTRSigCheck(const char* imgData);
 uint32_t OTRGetCurrentWidth(void);
 uint32_t OTRGetCurrentHeight(void);
+int GameEngine_GetMouseTurret(float* x, float* y);
+int GameEngine_GetMouseTurretButton(void);
 float OTRGetHUDAspectRatio();
 int32_t OTRConvertHUDXToScreenX(int32_t v);
 float OTRGetDimensionFromLeftEdge(float v);
@@ -86,6 +88,7 @@ void* GameEngine_Malloc(size_t size);
 void GameEngine_GetTextureInfo(const char* path, int32_t* width, int32_t* height, float* scale, bool* custom);
 void gDPSetTileSizeInterp(Gfx* pkt, int t, float uls, float ult, float lrs, float lrt);
 uint32_t GameEngine_GetInterpolationFrameCount();
+void GameEngine_LogAudioSequence(int32_t player, int32_t sequence, const void* data);
 
 #ifdef __cplusplus
 }

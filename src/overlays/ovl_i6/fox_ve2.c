@@ -5,6 +5,7 @@
  */
 
 #include "global.h"
+#include "port/network/CoopNetwork.h"
 #include "assets/ast_venom_2.h"
 
 void Venom2_Ve2Base_Update(Ve2Base* this) {
@@ -91,6 +92,7 @@ void Venom2_UpdateEvents(ActorAllRange* this) {
                 team->state = 0;
                 team->timer_0BC = 3;
                 if (this->timer_0BC == 0) {
+                    if (Radio_DeferSceneHandoff(0)) return;
                     team->state = 2;
                     this->state = 2;
                     player->state = PLAYERSTATE_ACTIVE;
@@ -144,6 +146,7 @@ void Venom2_UpdateEvents(ActorAllRange* this) {
             Math_SmoothStepToF(&player->camRoll, 0, 0.1f, 0.2f, 0.0f);
 
             if ((gControllerPress->button & START_BUTTON) || (gAllRangeEventTimer == (gAllRangeSpawnEvent + 300))) {
+                if (Radio_DeferSceneHandoff(0)) return;
                 this->state = 2;
                 player->state = PLAYERSTATE_ACTIVE;
                 Camera_Update360(player, true);
@@ -431,7 +434,8 @@ void Venom2_LevelComplete(Player* player) {
                 gFillScreenAlphaTarget = 255;
                 gFillScreenAlphaStep = 8;
                 gFillScreenRed = gFillScreenGreen = gFillScreenBlue = 0;
-                if (gFillScreenAlpha == 255) {
+                if (gFillScreenAlpha == 255 && !CoopNetwork_IsClient()) {
+                    if (Radio_DeferSceneHandoff(1)) return;
 
                     for (i = 1; i < ARRAY_COUNT(gTeamShields); i++) {
                         gPrevPlanetTeamShields[i] = gSavedTeamShields[i];
@@ -470,6 +474,7 @@ void Venom2_LevelComplete(Player* player) {
         } else {
             Radio_PlayMessage(gMsg_ID_8205, RCID_FOX);
         }
+        Radio_QueueScenePlayerMessage(1);
     }
     gCsCamAtX = player->pos.x;
     gCsCamAtY = player->pos.y;

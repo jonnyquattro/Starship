@@ -1,4 +1,6 @@
 #include "sys.h"
+#include "port/network/CoopNetwork.h"
+#include "functions.h"
 #include "port/interpolation/FrameInterpolation.h"
 
 s32 Lib_vsPrintf(char* dst, const char* fmt, va_list args) {
@@ -87,7 +89,17 @@ void Lib_InitPerspective(Gfx** dList) {
 
     FrameInterpolation_RecordOpenChild("perspective", 0);
     FrameInterpolation_RecordMarker(__FILE__, __LINE__);
-    guPerspective(gGfxMtx, &norm, gFovY, (f32) SCREEN_WIDTH / SCREEN_HEIGHT, gProjectNear, gProjectFar, 1.0f);
+    f32 aspect = (f32) SCREEN_WIDTH / SCREEN_HEIGHT;
+    if ((Play_GetCameraCount() == 2) && !CoopNetwork_IsPlaying()) {
+        aspect *= 2.0f;
+    }
+    f32 visualFar = gProjectFar;
+#ifdef STARSHIP_RTX_PREVIEW
+    if (CVarGetInteger("gRtxPreview", 0)) {
+        visualFar *= 1.25f;
+    }
+#endif
+    guPerspective(gGfxMtx, &norm, gFovY, aspect, gProjectNear, visualFar, 1.0f);
     gSPPerspNormalize((*dList)++, norm);
     gSPMatrix((*dList)++, gGfxMtx++, G_MTX_NOPUSH | G_MTX_LOAD | G_MTX_PROJECTION);
     guLookAt(gGfxMtx, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, -12800.0f, 0.0f, 1.0f, 0.0f);

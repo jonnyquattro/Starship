@@ -20,6 +20,9 @@
 #include "assets/ast_zoness.h"
 #include "port/hooks/Events.h"
 #include "port/mods/PortEnhancements.h"
+#include "port/network/CoopNetwork.h"
+#include "port/network/CoopRandomizer.h"
+#include "port/network/CoopCharacters.h"
 
 u16** gRadioMsgList;
 s32 gRadioMsgListIndex;
@@ -55,11 +58,24 @@ s32 func_radio_800BA7BC(u16* msg, s32 priority) {
     }
 }
 
+static bool sPlayerCharacterLine;
+void Radio_PlayPlayerMessage(u16* msg, RadioCharacterId character) {
+    sPlayerCharacterLine = true;
+    Radio_PlayMessage(msg, character);
+    sPlayerCharacterLine = false;
+}
+
 void Radio_PlayMessage(u16* msg, RadioCharacterId character) {
     TeamId teamId;
     s32 pad;
     s32 priority;
+    if (!CoopGame_CanPlayRadio()) return;
+    if (msg == NULL) return;
+    // Scripted messages have stable asset names. Preserve that identity before
+    // decoding; cached decoded pointers can change when resources are reloaded.
+    int original = Message_IdFromPtr(msg);
     msg = SEGMENTED_TO_VIRTUAL(msg);
+    if (msg == NULL) return;
 
     switch (msg[0]) {
         default:
@@ -77,7 +93,7 @@ void Radio_PlayMessage(u16* msg, RadioCharacterId character) {
             break;
     }
 
-    if (gGameState == GSTATE_PLAY) {
+    if (gGameState == GSTATE_PLAY && !sPlayerCharacterLine) {
         if ((character == RCID_FALCO) || (character == RCID_SLIPPY) || (character == RCID_PEPPY)) {
             if (character == RCID_FALCO) {
                 teamId = TEAM_ID_FALCO;
@@ -98,6 +114,27 @@ void Radio_PlayMessage(u16* msg, RadioCharacterId character) {
         return;
     }
 
+    // Preserve script priority/acceptance, then replace human 1's Fox voice slot.
+    // Resolve human identity rather than the current leader role (survivor handoff).
+    bool playerVoice = false;
+    if (!sPlayerCharacterLine && !CoopNetwork_IsClient() && !gVersusMode &&
+        (gGameState == GSTATE_PLAY || gGameState == GSTATE_ENDING) &&
+        (CoopNetwork_IsPlaying() || Play_GetPlayerCount() == 2) &&
+        (character == RCID_FOX || character == RCID_FOX_RED || character == RCID_FOX_EXPERT)) {
+        playerVoice = true; // Default must keep the original Fox line, even with random comms enabled.
+        int role=0;for(int i=0;i<Play_GetPlayerCount();i++)if(Play_GetHumanPlayerNumber(i)==1)role=i;
+        int choice = CoopNetwork_IsPlaying() ? CoopNetwork_PlayerSetting(role, "gCoopCharacter", COOP_CHARACTER_DEFAULT) :
+            CVarGetInteger("gCoopCharacterP1", COOP_CHARACTER_DEFAULT);
+        int speaker = CoopCharacter_Speaker(choice);
+        int selected = speaker < 0 ? -1 : CoopRandomizer_CharacterLine(speaker);
+        u16* replacement = selected < 0 ? NULL : Message_PtrFromId(selected);
+        u16* decoded = replacement == NULL ? NULL : SEGMENTED_TO_VIRTUAL(replacement);
+        if (decoded != NULL) {
+            msg = decoded;
+            original = selected;
+            character = speaker;
+        }
+    }
     gRadioMsgPri = priority;
     gRadioMsgRadioId = character;
 
@@ -122,11 +159,145 @@ void Radio_PlayMessage(u16* msg, RadioCharacterId character) {
         }
     }
 
+    // Keep the scripted acceptance/priority; randomize only the accepted speaker's line.
+    int selected = (sPlayerCharacterLine || playerVoice) ? original : CoopRandomizer_Message(original, character);
+    if (selected != original) {
+        u16* replacement = Message_PtrFromId(selected);
+        if (replacement != NULL) {
+            msg = replacement;
+            original = selected;
+        }
+    }
     gRadioMsg = msg;
     gRadioState = 100;
 
-    gRadioMsgId = Message_IdFromPtr(msg);
-    Audio_PlayVoice(gRadioMsgId);
+    gRadioMsgId = original;
+    Audio_PlayVoice(gRadioMsgId == UINT16_MAX ? 0 : gRadioMsgId);
+    CoopGame_RadioStarted(gRadioMsgId, gRadioMsgRadioId);
+}
+
+typedef struct {int speaker,level,human;} CoopPendingComm;
+static CoopPendingComm sPendingPlayerComms[3];
+static int sPendingPlayerCount;
+static int sGuestSceneHoldTicks;
+static bool sGuestSceneSpeaking, sGuestSceneHandoff, sReceivedGuestSceneHold;
+static bool sGuestHoldFadeSaved;
+static int sGuestHoldFadeAlpha, sGuestHoldFadeTarget;
+static void Radio_BeginSceneHold(void) {
+    if(!sGuestHoldFadeSaved){sGuestHoldFadeAlpha=gFillScreenAlpha;sGuestHoldFadeTarget=gFillScreenAlphaTarget;sGuestHoldFadeSaved=true;}
+    gFillScreenAlpha=gFillScreenAlphaTarget=0; // Keep the existing shot and portraits visible, including fade-owned handoffs.
+}
+static void Radio_EndSceneHold(void) {
+    if(sGuestHoldFadeSaved){gFillScreenAlpha=sGuestHoldFadeAlpha;gFillScreenAlphaTarget=sGuestHoldFadeTarget;sGuestHoldFadeSaved=false;}
+}
+void Radio_ClearPlayerMessage(void) {
+    sPendingPlayerCount=0;
+    sGuestSceneHoldTicks=0;
+    sGuestSceneSpeaking=sGuestSceneHandoff=sReceivedGuestSceneHold=false;
+    sGuestHoldFadeSaved=false;
+}
+void Radio_QueuePlayerMessage(int human) {
+    if (CoopNetwork_IsClient() || gVersusMode || Play_GetPlayerCount() < 2 ||
+        !CoopNetwork_HumanPresent(human)) return;
+    int role=-1;for(int i=0;i<Play_GetPlayerCount();i++)if(Play_GetHumanPlayerNumber(i)==human)role=i;
+    if(role<0 || sPendingPlayerCount>=3)return;
+    for(int i=0;i<sPendingPlayerCount;i++)if(sPendingPlayerComms[i].human==human)return;
+    int choice = CoopNetwork_IsPlaying() ? CoopNetwork_PlayerSetting(role, "gCoopCharacter", COOP_CHARACTER_DEFAULT) :
+        CVarGetInteger(human == 1 ? "gCoopCharacterP1" : "gCoopCharacterP2", COOP_CHARACTER_DEFAULT);
+    int speaker=CoopCharacter_Speaker(choice);if(speaker<0)return;
+    sPendingPlayerComms[sPendingPlayerCount++]=(CoopPendingComm){speaker,gCurrentLevel,human};
+}
+static int sPlayerSceneLevel = -1, sPlayerScenePhase = -1, sPlayerSceneFrame = -1;
+static bool sOpeningPlayerQueued, sEndingPlayerQueued, sPlayerSceneFlying, sPlayerSceneEnding;
+void Radio_ResetPlayerScenes(void) {
+    Radio_ClearPlayerMessage();
+    sPlayerSceneLevel = sPlayerScenePhase = sPlayerSceneFrame = -1;
+    sOpeningPlayerQueued = sEndingPlayerQueued = sPlayerSceneFlying = sPlayerSceneEnding = false;
+}
+static bool Radio_ObservePlayerScene(void) {
+    if (CoopNetwork_IsClient() || gGameState != GSTATE_PLAY || gVersusMode ||
+        Play_GetPlayerCount() < 2 || gPlayer == NULL) return false;
+    if (gCurrentLevel != sPlayerSceneLevel || gLevelPhase != sPlayerScenePhase ||
+        gGameFrameCount < sPlayerSceneFrame) Radio_ResetPlayerScenes();
+    sPlayerSceneLevel = gCurrentLevel; sPlayerScenePhase = gLevelPhase; sPlayerSceneFrame = gGameFrameCount;
+    bool ending = gPlayer[0].state == PLAYERSTATE_LEVEL_COMPLETE;
+    if (ending && !sPlayerSceneEnding) { sEndingPlayerQueued = false; Radio_ClearPlayerMessage(); }
+    sPlayerSceneEnding = ending;
+    if (gPlayer[0].state == PLAYERSTATE_LEVEL_INTRO) {
+        if (sPlayerSceneFlying) { sOpeningPlayerQueued = false; Radio_ClearPlayerMessage(); }
+        sPlayerSceneFlying = false;
+    }
+    bool flying = gPlayer[0].state == PLAYERSTATE_ACTIVE || gPlayer[0].state == PLAYERSTATE_U_TURN;
+    bool handoff = flying && !sPlayerSceneFlying && !sOpeningPlayerQueued;
+    if (flying) sPlayerSceneFlying = true;
+    return handoff;
+}
+void Radio_QueueScenePlayerMessage(int ending) {
+    if (CoopNetwork_IsClient() || gGameState != GSTATE_PLAY || gVersusMode || Play_GetPlayerCount() < 2) return;
+    Radio_ObservePlayerScene();
+    bool* queued = ending ? &sEndingPlayerQueued : &sOpeningPlayerQueued;
+    if (*queued) return;
+    *queued = true;
+    for(int human=2;human<=Play_GetPlayerCount();human++)Radio_QueuePlayerMessage(human);
+}
+
+bool Radio_HoldPlayerScene(void) {
+    if (gGameState != GSTATE_PLAY || gVersusMode || Play_GetPlayerCount() < 2 || !gPlayer) return false;
+    if (CoopNetwork_IsClient()) return sReceivedGuestSceneHold;
+    return sGuestSceneSpeaking || (sGuestSceneHandoff && sPendingPlayerCount > 0);
+}
+void Radio_SetPlayerSceneHold(bool hold) { sReceivedGuestSceneHold=hold; }
+bool Radio_DeferSceneHandoff(int ending) {
+    if (gGameState != GSTATE_PLAY || gVersusMode || Play_GetPlayerCount() < 2 || !gPlayer) return false;
+    bool defer;
+    if (CoopNetwork_IsClient()) {
+        defer=ending ? Radio_HoldPlayerScene() : !CoopGame_CanStartMission();
+    } else {
+        Radio_QueueScenePlayerMessage(ending);
+        sGuestSceneHandoff=sPendingPlayerCount > 0 || sGuestSceneSpeaking;
+        defer=sGuestSceneHandoff;
+        if(defer)Radio_BeginSceneHold();
+    }
+    // Exact-frame handoffs must be revisited after the dialogue, without replaying
+    // earlier native setup, fades, audio, object cleanup or allocation events.
+    if (defer && gCsFrameCount > 0 &&
+        (gPlayer[0].state == PLAYERSTATE_LEVEL_INTRO || gPlayer[0].state == PLAYERSTATE_LEVEL_COMPLETE)) --gCsFrameCount;
+    return defer;
+}
+void Radio_UpdatePlayerMessage(void) {
+    // Scene changes and rewinds discard a previous scene's queued/active holds.
+    if (Radio_ObservePlayerScene()) Radio_QueueScenePlayerMessage(0);
+    if (CoopNetwork_IsClient()) {
+        // Release fades come from host snapshots, never from a saved client intro pose.
+        if(sReceivedGuestSceneHold && gPlayer && gPlayer[0].state!=PLAYERSTATE_INIT)gFillScreenAlpha=gFillScreenAlphaTarget=0;
+        return;
+    }
+    if (gGameState != GSTATE_PLAY || gVersusMode) { Radio_ClearPlayerMessage(); return; }
+    if (gPlayState != PLAY_UPDATE) return;
+    for (int i=0;i<sPendingPlayerCount;) {
+        if(gCurrentLevel!=sPendingPlayerComms[i].level || !CoopNetwork_HumanPresent(sPendingPlayerComms[i].human)) {
+            memmove(&sPendingPlayerComms[i],&sPendingPlayerComms[i+1],sizeof(sPendingPlayerComms[0])*(--sPendingPlayerCount-i));
+        } else ++i;
+    }
+    if(sGuestSceneSpeaking) {
+        if(sGuestSceneHoldTicks>0)--sGuestSceneHoldTicks;
+        // 2.5 seconds is the minimum; a longer voice must finish before handoff.
+        if(sGuestSceneHoldTicks>0 || gRadioState!=0)return;
+        sGuestSceneSpeaking=false;
+    }
+    if(!sPendingPlayerCount){sGuestSceneHandoff=false;Radio_EndSceneHold();return;}
+    if(gRadioState!=0)return; // Wait for the final scripted comm before the first guest.
+    CoopPendingComm pending=sPendingPlayerComms[0];
+    memmove(sPendingPlayerComms,sPendingPlayerComms+1,sizeof(sPendingPlayerComms[0])*(--sPendingPlayerCount));
+    int line=CoopRandomizer_CharacterLine(pending.speaker);
+    u16* message=line<0 ? NULL : Message_PtrFromId(line);
+    if(message!=NULL) {
+        gRadioMsgPri=0;Radio_PlayPlayerMessage(message,pending.speaker);
+        bool scene=gPlayer && (gPlayer[0].state==PLAYERSTATE_LEVEL_INTRO ||
+            gPlayer[0].state==PLAYERSTATE_LEVEL_COMPLETE || gPlayer[0].state==PLAYERSTATE_STANDBY ||
+            gPlayer[0].state==PLAYERSTATE_START_360 || sGuestSceneHandoff);
+        if(scene){sGuestSceneSpeaking=true;sGuestSceneHoldTicks=75;Radio_BeginSceneHold();}
+    }
 }
 
 void Radio_CalculatePositions() {

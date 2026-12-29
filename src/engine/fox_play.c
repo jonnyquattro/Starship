@@ -1,5 +1,8 @@
 #include "prevent_bss_reordering.h"
 #include "global.h"
+#include "port/network/CoopNetwork.h"
+#include "port/network/CoopProgression.h"
+#include "port/network/CoopCustomization.h"
 #include "fox_map.h"
 #include "assets/ast_corneria.h"
 #include "assets/ast_training.h"
@@ -32,6 +35,52 @@ extern Vtx D_ZO_600C780_copy[];
 
 UNK_TYPE D_800D2F50 = 0; // unused
 s32 sOverheadCam = 0;
+// Latched at level initialization; changing the menu option cannot resize live player storage.
+static bool sCoopSpawnPrototype = false;
+static s32 sCoopGoldRingCount[4];
+static s32 sCoopHumans[4] = {1,2,3,4};
+static unsigned sCoopAllRangeEntry;
+static bool sCoopPlayersSwapped = false;
+
+bool Play_IsPlayerFlying(s32 playerNum) {
+    return (gPlayer[playerNum].state == PLAYERSTATE_ACTIVE) ||
+           (gPlayer[playerNum].state == PLAYERSTATE_U_TURN);
+}
+
+s32 Play_GetHumanPlayerNumber(s32 playerNum) {
+    return sCoopSpawnPrototype && playerNum>=0 && playerNum<4 ? sCoopHumans[playerNum] : playerNum+1;
+}
+
+s32 Play_GetPlayerCount(void) {
+    if (sCoopSpawnPrototype && (gGameState == GSTATE_PLAY) &&
+        !gVersusMode && (gCamCount == 1)) {
+        return CoopNetwork_IsPlaying() ? 4 : 2;
+    }
+    return gCamCount;
+}
+
+s32 Play_GetCameraCount(void) {
+    // Perspective setup also runs before player allocation and between game scenes.
+    if (gGameState != GSTATE_PLAY || gPlayer == NULL) return gCamCount;
+    if(CoopNetwork_IsPlaying()) return Play_IsPlayerFlying(0) ? Play_GetPlayerCount() : 1;
+    if ((Play_GetPlayerCount() > gCamCount) && Play_IsPlayerFlying(0) && Play_IsPlayerFlying(1)) {
+        return 2;
+    }
+    return gCamCount;
+}
+
+s32 Play_GetControllerForPlayer(s32 playerNum) {
+    if(CoopNetwork_IsPlaying()) return Play_GetHumanPlayerNumber(playerNum)-1;
+    if (gVersusMode) {
+        return playerNum;
+    }
+    if (Play_GetPlayerCount() == 2) {
+        if (Play_GetHumanPlayerNumber(playerNum) == 2) {
+            return (gMainController == 1) ? 0 : 1;
+        }
+    }
+    return gMainController;
+}
 f32 sOverheadCamDist = 0.0f;
 f32 sMusicVolume = 0.0f;
 f32 sVoiceVolume = 0.0f;
@@ -69,11 +118,31 @@ void Play_dummy_MuteSfx(void) {
     sSfxVolume = 0.0f;
 }
 
-s32 Play_GetMaxShields(void) {
-    if (gGoldRingCount[0] >= 3) {
+s32 Play_GetGoldRingCount(s32 playerNum) {
+    return ((Play_GetPlayerCount() >= 2) && (playerNum > 0)) ? sCoopGoldRingCount[playerNum] : gGoldRingCount[0];
+}
+
+s32 Play_CollectGoldRing(s32 playerNum) {
+    if ((Play_GetPlayerCount() >= 2) && (playerNum > 0)) {
+        return ++sCoopGoldRingCount[playerNum];
+    }
+    return ++gGoldRingCount[0];
+}
+
+void Play_SetGoldRingCount(int playerNum, int count) {
+    if ((Play_GetPlayerCount() >= 2) && (playerNum > 0)) sCoopGoldRingCount[playerNum] = count;
+    else gGoldRingCount[0] = count;
+}
+
+s32 Play_GetMaxShieldsForPlayer(s32 playerNum) {
+    if (Play_GetGoldRingCount(playerNum) >= 3) {
         return 383;
     }
     return 255;
+}
+
+s32 Play_GetMaxShields(void) {
+    return Play_GetMaxShieldsForPlayer(0);
 }
 
 void Play_UpdateDynaFloor(void) {
@@ -721,6 +790,7 @@ void Play_SetupStarfield(void) {
 }
 
 void Player_PlaySfx(f32* sfxSrc, u32 sfxId, s32 mode) {
+    if (!CoopGame_PlayerSfxAllowed(mode, sfxId)) return;
     if (!gVersusMode) {
         AUDIO_PLAY_SFX(sfxId, sfxSrc, 0);
     } else {
@@ -935,7 +1005,7 @@ void Player_DamageWings(Player* player, s32 side, s32 damage) {
             gRightWingFlashTimer[player->num] = 30;
             if (player->arwing.rightWingState == WINGSTATE_INTACT) {
                 gRightWingHealth[player->num] -= damage;
-                if (CVarGetInteger("gUnbreakableWings", 0) == 0) {
+                if (CoopNetwork_GameSetting("gUnbreakableWings", 0) == 0) {
                     if (gRightWingHealth[player->num] <= 0) {
                         Play_SpawnDebris(1, player->hit1.x, player->hit1.y, player->hit1.z);
                         player->arwing.rightWingState = WINGSTATE_BROKEN;
@@ -952,7 +1022,7 @@ void Player_DamageWings(Player* player, s32 side, s32 damage) {
             gLeftWingFlashTimer[player->num] = 30;
             if (player->arwing.leftWingState == WINGSTATE_INTACT) {
                 gLeftWingHealth[player->num] -= damage;
-                if (CVarGetInteger("gUnbreakableWings", 0) == 0) {
+                if (CoopNetwork_GameSetting("gUnbreakableWings", 0) == 0) {
                     if (gLeftWingHealth[player->num] <= 0) {
                         Play_SpawnDebris(0, player->hit2.x, player->hit2.y, player->hit2.z);
                         player->arwing.leftWingState = WINGSTATE_BROKEN;
@@ -974,7 +1044,9 @@ void Player_ApplyDamage(Player* player, s32 direction, s32 damage) {
     Vec3f sp38;
     f32 sp34 = 20.0f;
 
-    if (CVarGetInteger("gInvincible", 0)) {
+    if (CoopNetwork_IsClient()) return; // The host confirms collisions and damage.
+
+    if (CoopNetwork_GameSetting("gInvincible", 0)) {
         damage = 0;
     }
 
@@ -1016,9 +1088,9 @@ void Player_ApplyDamage(Player* player, s32 direction, s32 damage) {
     } else {
         if (player->shields != 0) {
             if (player->shields < 50) {
-                AUDIO_PLAY_SFX(NA_SE_SHIELD_WARNING1, gDefaultSfxSource, 4);
+                Player_PlaySfx(player->sfxSource, NA_SE_SHIELD_WARNING1, player->num);
             } else if (player->shields < 100) {
-                AUDIO_PLAY_SFX(NA_SE_SHIELD_WARNING0, gDefaultSfxSource, 4);
+                Player_PlaySfx(player->sfxSource, NA_SE_SHIELD_WARNING0, player->num);
             }
         }
         if (damage < 25) {
@@ -1659,12 +1731,23 @@ void Player_CheckItemCollect(Player* player) {
     s32 sp6C;
 
     for (i = 0, item = gItems; i < ARRAY_COUNT(gItems); i++, item++) {
-        if ((item->obj.status == OBJ_ACTIVE) &&
+        // Shared rewards stay host-owned; native route markers still run locally.
+        if (CoopNetwork_IsClient() &&
+            (item->obj.id < OBJ_ITEM_PATH_SPLIT_X || item->obj.id > OBJ_ITEM_PATH_TURN_DOWN)) continue;
+        // Route changes belong to the leader; either human can collect equipment or checkpoints.
+        if (sCoopSpawnPrototype && (player->num > 0) &&
+            (item->obj.id != OBJ_ITEM_LASERS) && (item->obj.id != OBJ_ITEM_BOMB) &&
+            (item->obj.id != OBJ_ITEM_SILVER_RING) && (item->obj.id != OBJ_ITEM_SILVER_STAR) &&
+            (item->obj.id != OBJ_ITEM_GOLD_RING) && (item->obj.id != OBJ_ITEM_WING_REPAIR) &&
+            (item->obj.id != OBJ_ITEM_1UP) && (item->obj.id != OBJ_ITEM_CHECKPOINT)) {
+            continue;
+        }
+        if ((item->obj.status == OBJ_ACTIVE) && !item->collected &&
             ((player->state == PLAYERSTATE_ACTIVE) || (player->state == PLAYERSTATE_U_TURN)) && (item->timer_4A == 0) &&
             Player_CheckHitboxCollision(player, item->info.hitbox, &sp6C, item->obj.pos.x, item->obj.pos.y,
                                         item->obj.pos.z, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f)) {
             item->collected = true;
-            item->playerNum = gPlayerNum;
+            item->playerNum = player->num;
         }
     }
 }
@@ -2061,6 +2144,8 @@ void Player_CollisionCheck(Player* player) {
             }
         }
 
+        // Terrain and scenery keep local movement grounded. Shared combat is resolved by the host.
+        if (CoopNetwork_IsClient()) return;
         for (i = 0, boss = &gBosses[0]; i < ARRAY_COUNT(gBosses); i++, boss++) {
             if (boss->obj.status == OBJ_ACTIVE) {
                 if ((boss->obj.id == OBJ_BOSS_VE2_BASE) || (boss->obj.id == OBJ_BOSS_FO_BASE) ||
@@ -2606,7 +2691,7 @@ void Player_InitializeAll(void) {
     u8* ptr = (u8*) gPlayer;
     u32 i;
 
-    for (i = 0; i < gCamCount * sizeof(Player); i++, ptr++) {
+    for (i = 0; i < Play_GetPlayerCount() * sizeof(Player); i++, ptr++) {
         *ptr = 0;
     }
 }
@@ -2820,8 +2905,30 @@ void Player_InitVersus(void) {
     Play_ClearObjectData();
 }
 
+uint8_t gCoopBombTier[4];
+bool CoopBomb_Enabled(void) { return !gVersusMode && (sCoopSpawnPrototype || CoopNetwork_IsPlaying()); }
+
+void Play_PrepareCoopMissionLasers(void) {
+    if (gVersusMode) return;
+    // Mission setup restores human 1 to slot 0 after a survivor role swap.
+    // Keep each human's upgrade attached to them when the slot identity resets.
+    if(sCoopSpawnPrototype && sCoopPlayersSwapped) {
+        LaserStrength lasers[4];uint8_t bombs[4];
+        for(int role=0;role<4;role++){lasers[sCoopHumans[role]-1]=gLaserStrength[role];bombs[sCoopHumans[role]-1]=gCoopBombTier[role];}
+        memcpy(gLaserStrength,lasers,sizeof(lasers));memcpy(gCoopBombTier,bombs,sizeof(bombs));
+    }
+    if (gClearPlayerInfo) {
+        for(int role=1;role<4;role++)gLaserStrength[role]=LASERS_SINGLE;
+        memset(gCoopBombTier, 0, sizeof(gCoopBombTier));
+    }
+}
+
 void Play_Init(void) {
+    CoopProgress_MissionStarted();
+    Display_ResetLaserLights();
     s32 i;
+
+    Play_PrepareCoopMissionLasers();
 
     gArwingSpeed = 40.0f;
     for (i = 0; i < ARRAY_COUNT(gControllerRumbleEnabled); i++) {
@@ -2935,19 +3042,25 @@ void Play_Init(void) {
         gTeamShields[i] = gSavedTeamShields[i];
     }
 
-    if (CVarGetInteger("gHit64FalcoDead", 0) == 1) {
+    if (CoopNetwork_GameSetting("gHit64FalcoDead", 0) == 1) {
         gTeamShields[1] = 0;
     }
-    if (CVarGetInteger("gHit64SlippyDead", 0) == 1) {
+    if (CoopNetwork_GameSetting("gHit64SlippyDead", 0) == 1) {
         gTeamShields[2] = 0;
     }
-    if (CVarGetInteger("gHit64PeppyDead", 0) == 1) {
+    if (CoopNetwork_GameSetting("gHit64PeppyDead", 0) == 1) {
         gTeamShields[3] = 0;
     }
 
-    MEM_ARRAY_ALLOCATE(gPlayer, gCamCount);
+    sCoopSpawnPrototype = (gCurrentLevel != LEVEL_VERSUS) &&
+                         (CVarGetInteger("gCoopSpawnPrototype", 0) || CoopNetwork_IsPlaying());
+    memset(sCoopGoldRingCount,0,sizeof(sCoopGoldRingCount));
+    for(int human=0;human<4;human++)sCoopHumans[human]=human+1;
+    sCoopAllRangeEntry = 0;
+    sCoopPlayersSwapped = false;
+    MEM_ARRAY_ALLOCATE(gPlayer, Play_GetPlayerCount());
     Player_InitializeAll();
-    for (i = 0; i < gCamCount; i++) {
+    for (i = 0; i < Play_GetPlayerCount(); i++) {
         gPlayer[i].state = PLAYERSTATE_INIT;
         gPlayerGlareAlphas[i] = D_ctx_801783C0[i] = 0;
         gControllerRumbleTimers[i] = 0;
@@ -3013,12 +3126,74 @@ void Play_Init(void) {
     Play_InitLevel();
 }
 
+// Mouse buttons enter the same input stream as native fire, including co-op capture.
+static bool sMouseTurretHeld;
+static bool sMouseTurretRelease;
+void Player_MouseTurretInput(void) {
+    sMouseTurretRelease=false;
+    int role=CoopNetwork_IsPlaying() ? CoopNetwork_LocalView() : 0;
+    if (gGameState!=GSTATE_PLAY || !gPlayer || gPlayState==PLAY_PAUSE ||
+        gPlayer[role].state!=PLAYERSTATE_ACTIVE || gPlayer[role].form!=FORM_ARWING || gVersusMode) {
+        sMouseTurretHeld=false; return;
+    }
+    int button=GameEngine_GetMouseTurretButton();
+    if (button<0) { sMouseTurretHeld=false; return; }
+    int port=gMainController;
+    if (port<0 || port>=4) { sMouseTurretHeld=false; return; }
+    bool down=button!=0;
+    sMouseTurretRelease=!down && sMouseTurretHeld && gChargeTimers[role]>10;
+    if (down) gControllerHold[port].button|=A_BUTTON;
+    if ((down && !sMouseTurretHeld) || sMouseTurretRelease) gControllerPress[port].button|=A_BUTTON;
+    sMouseTurretHeld=down;
+}
+
+// Shared camera ray for firing and the native/RTX reticle. Never changes ship rotation.
+bool Player_MouseTurretTarget(Player* player, Vec3f* target, Vec3f* view) {
+    float mx, my;
+    if (gGameState != GSTATE_PLAY || gPlayState == PLAY_PAUSE || player->state != PLAYERSTATE_ACTIVE ||
+        player->form != FORM_ARWING || gVersusMode ||
+        player->num != (CoopNetwork_IsPlaying() ? CoopNetwork_LocalView() : 0) ||
+        !GameEngine_GetMouseTurret(&mx, &my)) return false;
+    Vec3f eye=player->cam.eye, at=player->cam.at;
+    if (gLevelMode == LEVELMODE_ON_RAILS) {
+        Vec3f origin={player->pos.x,player->pos.y,player->trueZpos+player->zPath};
+        Vec3f relative={eye.x-origin.x,eye.y-origin.y,eye.z-origin.z};
+        Matrix_RotateY(gCalcMatrix,player->yRot_114*M_DTOR,MTXF_NEW);
+        Matrix_RotateX(gCalcMatrix,player->xRot_120*M_DTOR,MTXF_APPLY);
+        Matrix_MultVec3f(gCalcMatrix,&relative,&eye);
+        relative.x=at.x-origin.x; relative.y=at.y-origin.y; relative.z=at.z-origin.z;
+        Matrix_MultVec3f(gCalcMatrix,&relative,&at);
+        eye.x+=origin.x; eye.y+=origin.y; eye.z+=origin.z;
+        at.x+=origin.x; at.y+=origin.y; at.z+=origin.z;
+    }
+    Vec3f f = { at.x-eye.x, at.y-eye.y, at.z-eye.z };
+    float len = sqrtf(f.x*f.x+f.y*f.y+f.z*f.z);
+    if (len < 0.001f) return false;
+    f.x/=len; f.y/=len; f.z/=len;
+    float horizontal=sqrtf(f.x*f.x+f.z*f.z);
+    if (horizontal < 0.001f) return false;
+    Vec3f r={-f.z/horizontal,0,f.x/horizontal};
+    Vec3f u={r.y*f.z-r.z*f.y,r.z*f.x-r.x*f.z,r.x*f.y-r.y*f.x};
+    float c=COS_DEG(player->camRoll), s=SIN_DEG(player->camRoll);
+    Vec3f right={r.x*c-u.x*s,r.y*c-u.y*s,r.z*c-u.z*s};
+    Vec3f up={u.x*c+r.x*s,u.y*c+r.y*s,u.z*c+r.z*s};
+    float scale=tanf(gFovY*0.5f*M_DTOR);
+    view->x=mx*GameEngine_GetAspectRatio()*scale*2400.0f;
+    view->y=my*scale*2400.0f; view->z=-2400.0f;
+    target->x=eye.x+f.x*2400+right.x*view->x+up.x*view->y;
+    target->y=eye.y+f.y*2400+right.y*view->x+up.y*view->y;
+    target->z=eye.z+f.z*2400+right.z*view->x+up.z*view->y-gPathProgress;
+    return true;
+}
+
 void Player_SetupArwingShot(Player* player, PlayerShot* shot, f32 arg2, f32 arg3, PlayerShotId shotId, f32 speed) {
     Vec3f sp44;
     Vec3f sp38;
     Vec3f sp2C;
 
     PlayerShot_Initialize(shot);
+    shot->bombTier = CoopBomb_Enabled() ? gCoopBombTier[player->num] : 0;
+    shot->laserTier = gLaserStrength[player->num];
 
     Matrix_RotateY(gCalcMatrix, (player->yRot_114 + player->rot.y + 180.0f) * M_DTOR, MTXF_NEW);
     Matrix_RotateX(gCalcMatrix, -((player->xRot_120 + player->rot.x + player->aerobaticPitch) * M_DTOR), MTXF_APPLY);
@@ -3085,6 +3260,19 @@ void Player_SetupArwingShot(Player* player, PlayerShot* shot, f32 arg2, f32 arg3
         }
     }
 
+    // Keep the native muzzle position, but converge shots and lock searches on the mouse ray.
+    Vec3f target, view;
+    if (Player_MouseTurretTarget(player, &target, &view)) {
+        Vec3f d={target.x-shot->obj.pos.x,target.y-shot->obj.pos.y,target.z-shot->obj.pos.z};
+        float length=sqrtf(d.x*d.x+d.y*d.y+d.z*d.z);
+        if (length>0.001f) {
+            shot->vel.x=d.x*speed/length; shot->vel.y=d.y*speed/length; shot->vel.z=d.z*speed/length;
+            shot->obj.rot.x=atan2f(d.y,sqrtf(d.x*d.x+d.z*d.z))*M_RTOD;
+            shot->obj.rot.y=atan2f(-d.x,-d.z)*M_RTOD;
+            shot->obj.rot.z=0;
+            shot->vec_2C.x=shot->obj.rot.x; shot->vec_2C.y=shot->obj.rot.y;
+        }
+    }
     shot->sourceId = player->num;
 }
 
@@ -3094,6 +3282,7 @@ void Player_SetupTankShot(Player* player, PlayerShot* shot, PlayerShotId shotId,
     Vec3f sp3C;
 
     PlayerShot_Initialize(shot);
+    shot->bombTier = CoopBomb_Enabled() ? gCoopBombTier[player->num] : 0;
     Matrix_RotateX(gCalcMatrix, player->rot.x * M_DTOR, MTXF_NEW);
     Matrix_RotateZ(gCalcMatrix, (player->rot.z + player->rockAngle) * M_DTOR, MTXF_APPLY);
     Matrix_RotateY(gCalcMatrix, player->yRot_114 * M_DTOR, MTXF_APPLY);
@@ -3149,7 +3338,7 @@ void Player_SetupTankShot(Player* player, PlayerShot* shot, PlayerShotId shotId,
 void Player_TankCannon(Player* player) {
     s32 i;
 
-    CALL_CANCELLABLE_EVENT(PlayerActionPreShootEvent, player, gLaserStrength[gPlayerNum]) {
+    CALL_CANCELLABLE_EVENT(PlayerActionPreShootEvent, player, gLaserStrength[player->num]) {
         for (i = 0; i < ARRAY_COUNT(gPlayerShots) - 1; i++) {
             if (gPlayerShots[i].obj.status == SHOT_FREE) {
                 Player_SetupTankShot(player, &gPlayerShots[i], PLAYERSHOT_TANK, 100.0f);
@@ -3167,7 +3356,25 @@ void Player_ArwingLaser(Player* player) {
     s32 i;
     LaserStrength laser;
 
-    laser = gLaserStrength[gPlayerNum];
+    if (Play_GetPlayerCount() >= 2 && !gVersusMode) {
+        int tier = gLaserStrength[player->num];
+        bool twin = CoopLaser_IsTwin(tier);
+        if (twin && player->arwing.laserGunsYpos > -8.0f) { tier = 0; twin = false; }
+        CALL_CANCELLABLE_RETURN_EVENT(PlayerActionPreShootEvent, player, tier);
+        for (i = 0; i < ARRAY_COUNT(gPlayerShots) - (sCoopSpawnPrototype ? Play_GetPlayerCount() : 1); i++) if (gPlayerShots[i].obj.status == SHOT_FREE) {
+            Player_SetupArwingShot(player, &gPlayerShots[i], 0.0f, twin ? -10.0f : 0.0f,
+                                  twin ? PLAYERSHOT_TWIN_LASER : PLAYERSHOT_SINGLE_LASER, 400.0f / 3.0f);
+            gPlayerShots[i].laserTier = tier;
+            Player_PlaySfx(player->sfxSource, tier >= 2 ? NA_SE_ARWING_TWIN_LASER2 :
+                           twin ? NA_SE_ARWING_TWIN_LASER : NA_SE_ARWING_SHOT, player->num);
+            gMuzzleFlashScale[player->num] = tier >= 2 ? 0.75f : 0.5f;
+            CALL_EVENT(PlayerActionPostShootEvent, player, &gPlayerShots[i]);
+            break;
+        }
+        return;
+    }
+
+    laser = gLaserStrength[player->num];
     if (player->arwing.laserGunsYpos > -8.0f) {
         laser = LASERS_SINGLE;
     }
@@ -3209,30 +3416,49 @@ void Player_ArwingLaser(Player* player) {
 }
 
 void Player_SmartBomb(Player* player) {
+    const bool secondaryTest=CoopNetwork_IsPlaying() && player->form==FORM_ARWING;
+    if(secondaryTest && CoopGame_SecondaryWeapon(player->num)>0) {
+        int slot=ARRAY_COUNT(gPlayerShots)-1-player->num;
+        if((gInputPress->button & gBombButton[player->num]) && gBombCount[player->num]>0 && gPlayerShots[slot].obj.status==SHOT_FREE) {
+            CALL_CANCELLABLE_RETURN_EVENT(PlayerActionPreBombEvent,player);
+            Player_SetupArwingShot(player,&gPlayerShots[slot],0,0,PLAYERSHOT_BOMB,100.0f);
+            int weapon=CoopGame_SecondaryWeapon(player->num);
+            gPlayerShots[slot].unk_60=COOP_CARRIER_SHOT_MARKER+weapon-1;
+            gPlayerShots[slot].timer=CoopGame_SecondaryWeaponDuration(weapon);
+            gPlayerShots[slot].unk_48=12.0f;
+            gPlayerShots[slot].bombTier=0;
+            if (!CoopNetwork_ExtraWeaponsAllowed(player->num)) gBombCount[player->num]--;
+            PlayerShot_StartSecondarySound(slot);
+            CALL_EVENT(PlayerActionPostBombEvent,player);
+        }
+        return;
+    }
 
+
+    int bombSlot=ARRAY_COUNT(gPlayerShots)-1-(sCoopSpawnPrototype ? player->num : 0);
     if ((gBombCount[player->num] != 0) && (gBombButton[player->num] & gInputPress->button) &&
-        (gPlayerShots[ARRAY_COUNT(gPlayerShots) - 1].obj.status == SHOT_FREE)) {
+        (gPlayerShots[bombSlot].obj.status == SHOT_FREE)) {
         CALL_CANCELLABLE_RETURN_EVENT(PlayerActionPreBombEvent, player);
 
         if (gVersusMode) {
             gBombCount[player->num] = 0;
         } else {
-            gBombCount[player->num]--;
+            if (!CoopNetwork_ExtraWeaponsAllowed(player->num)) gBombCount[player->num]--;
         }
 
         if (player->form == FORM_ARWING) {
-            Player_SetupArwingShot(player, &gPlayerShots[ARRAY_COUNT(gPlayerShots) - 1], 0.0f, 0.0f, PLAYERSHOT_BOMB,
+            Player_SetupArwingShot(player, &gPlayerShots[bombSlot], 0.0f, 0.0f, PLAYERSHOT_BOMB,
                                    180.0f);
         } else if (player->form == FORM_LANDMASTER) {
-            Player_SetupTankShot(player, &gPlayerShots[ARRAY_COUNT(gPlayerShots) - 1], PLAYERSHOT_BOMB, 180.0f);
+            Player_SetupTankShot(player, &gPlayerShots[bombSlot], PLAYERSHOT_BOMB, 180.0f);
         } else {
-            Player_SetupOnFootShot(player, &gPlayerShots[ARRAY_COUNT(gPlayerShots) - 1], PLAYERSHOT_BOMB);
+            Player_SetupOnFootShot(player, &gPlayerShots[bombSlot], PLAYERSHOT_BOMB);
         }
 
-        gPlayerShots[ARRAY_COUNT(gPlayerShots) - 1].unk_48 = 30.0f;
-        gPlayerShots[ARRAY_COUNT(gPlayerShots) - 1].unk_60 = 0;
+        gPlayerShots[bombSlot].unk_48 = 30.0f * CoopBomb_RadiusScale(gPlayerShots[bombSlot].bombTier);
+        gPlayerShots[bombSlot].unk_60 = 0;
         Audio_InitBombSfx(player->num, 1);
-        Audio_PlayBombFlightSfx(player->num, gPlayerShots[ARRAY_COUNT(gPlayerShots) - 1].sfxSource);
+        Audio_PlayBombFlightSfx(player->num, gPlayerShots[bombSlot].sfxSource);
         CALL_EVENT(PlayerActionPostBombEvent, player);
     }
 }
@@ -3243,6 +3469,7 @@ void Player_SetupOnFootShot(Player* player, PlayerShot* shot, PlayerShotId shotI
     Vec3f sp44;
 
     PlayerShot_Initialize(shot);
+    shot->bombTier = CoopBomb_Enabled() ? gCoopBombTier[player->num] : 0;
     Matrix_RotateY(gCalcMatrix, (player->yRot_114 + player->rot.y + player->damageShake + 180.0f) * M_DTOR, MTXF_NEW);
     Matrix_RotateX(gCalcMatrix, -((player->rot.x + player->damageShake) * M_DTOR), MTXF_APPLY);
     Matrix_RotateZ(gCalcMatrix, -((player->bankAngle + player->rockAngle + player->damageShake) * M_DTOR), MTXF_APPLY);
@@ -3328,10 +3555,14 @@ bool Player_UpdateLockOn(Player* player) {
     bool hasBombTarget;
     s32 i;
 
-    bool rapidFire = CVarGetInteger("gRapidFire", 0) == 1;
+    bool rapidFire = CoopNetwork_PlayerSetting(player->num, "gRapidFire", 0) == 1;
     bool charging;
-    if (rapidFire) {
-        if (CVarGetInteger("gLtoCharge", 0) == 1) {
+    bool mouseCharging=(sMouseTurretHeld || sMouseTurretRelease) &&
+        player->num==(CoopNetwork_IsPlaying() ? CoopNetwork_LocalView() : 0);
+    if (mouseCharging) {
+        charging=sMouseTurretHeld;
+    } else if (rapidFire) {
+        if (CoopNetwork_PlayerSetting(player->num, "gLtoCharge", 0) == 1) {
             charging = (gInputHold->button & L_TRIG) && !(gInputHold->button & A_BUTTON);
         } else {
             charging = !(gInputHold->button & A_BUTTON);
@@ -3370,7 +3601,7 @@ bool Player_UpdateLockOn(Player* player) {
         }
     }
 
-    if (gInputPress->button & (CVarGetInteger("gLtoCharge", 0) == 1 ? L_TRIG : A_BUTTON)) {
+    if (gInputPress->button & (!mouseCharging && CoopNetwork_PlayerSetting(player->num, "gLtoCharge", 0) == 1 ? L_TRIG : A_BUTTON)) {
         for (i = 0; i < ARRAY_COUNT(gActors); i++) {
             if ((gActors[i].obj.status == OBJ_ACTIVE) && (gActors[i].lockOnTimers[player->num] != 0)) {
                 if ((gPlayerShots[14 - player->num].obj.status == SHOT_FREE) ||
@@ -3435,7 +3666,7 @@ bool Player_UpdateLockOn(Player* player) {
         if (hasBombTarget && (gBombCount[player->num] != 0) &&
             (gPlayerShots[ARRAY_COUNT(gPlayerShots) - 1].obj.status == SHOT_FREE)) {
             CALL_CANCELLABLE_EVENT(PlayerActionPreBombEvent, player) {
-                gBombCount[player->num]--;
+                if (!CoopNetwork_ExtraWeaponsAllowed(player->num)) gBombCount[player->num]--;
                 if (player->form == FORM_ARWING) {
                     Player_SetupArwingShot(player, &gPlayerShots[ARRAY_COUNT(gPlayerShots) - 1], 0.0f, 0.0f,
                                            PLAYERSHOT_LOCK_ON, 60.0f);
@@ -3443,7 +3674,7 @@ bool Player_UpdateLockOn(Player* player) {
                     Player_SetupTankShot(player, &gPlayerShots[ARRAY_COUNT(gPlayerShots) - 1], PLAYERSHOT_LOCK_ON,
                                          60.0f);
                 }
-                gPlayerShots[ARRAY_COUNT(gPlayerShots) - 1].unk_48 = 30.0f;
+                gPlayerShots[ARRAY_COUNT(gPlayerShots) - 1].unk_48 = 30.0f * CoopBomb_RadiusScale(gPlayerShots[ARRAY_COUNT(gPlayerShots) - 1].bombTier);
                 gPlayerShots[ARRAY_COUNT(gPlayerShots) - 1].unk_60 = 0;
                 Audio_InitBombSfx(player->num, 1);
                 Audio_PlayBombFlightSfx(player->num, gPlayerShots[ARRAY_COUNT(gPlayerShots) - 1].sfxSource);
@@ -3456,16 +3687,21 @@ bool Player_UpdateLockOn(Player* player) {
 }
 
 void Player_Shoot(Player* player) {
-    bool rapidFire = CVarGetInteger("gRapidFire", 0) == 1;
+    // Equipment rules apply on the host for remote ships too; firing stays owner-only.
+    if (player->form == FORM_ARWING &&
+        (player->arwing.rightWingState <= WINGSTATE_BROKEN || player->arwing.leftWingState <= WINGSTATE_BROKEN))
+        gLaserStrength[player->num] = LASERS_SINGLE;
+    if (!CoopNetwork_OwnsPlayer(player->num)) return;
+    if(CoopNetwork_IsPlaying() && player->form==FORM_ARWING && (gInputPress->button & COOP_SECONDARY_CYCLE)) {
+        CoopGame_CycleSecondaryWeapon(player->num);
+        Object_PlayerSfx(player->sfxSource,NA_SE_BOMB_GAUGE_UP,player->num);
+    }
+    bool rapidFire = CoopNetwork_PlayerSetting(player->num, "gRapidFire", 0) == 1;
 
     switch (player->form) {
         case FORM_ARWING:
-            if ((player->arwing.rightWingState <= WINGSTATE_BROKEN) ||
-                (player->arwing.leftWingState <= WINGSTATE_BROKEN)) {
-                gLaserStrength[player->num] = LASERS_SINGLE;
-            }
             if (!Player_UpdateLockOn(player)) {
-                if (gLaserStrength[gPlayerNum] > LASERS_SINGLE) {
+                if (gLaserStrength[player->num] > LASERS_SINGLE) {
                     Math_SmoothStepToF(&player->arwing.laserGunsYpos, -10.0f, 1.0f, 0.5f, 0.0f);
                 } else {
                     Math_SmoothStepToF(&player->arwing.laserGunsYpos, 0.0f, 1.0f, 0.5f, 0.0f);
@@ -3629,22 +3865,35 @@ void Player_UpdatePath(Player* player) {
     f32 temp_fv0_2;
     s32 temp_v0;
 
-    player->zPathVel = -player->vel.z;
-    player->zPath += -player->vel.z;
+    if (sCoopSpawnPrototype && (player->num > 0)) {
+        // Share mission progression, but retain this ship's native boost/brake camDist offset.
+        player->pos.z = gPlayer[0].pos.z;
+        player->zPath = gPlayer[0].zPath;
+        player->zPathVel = gPlayer[0].zPathVel;
 
-    gPathVelZ = -player->vel.z;
-    gPathProgress = player->zPath;
-    gPathTexScroll += player->zPathVel;
 
-    if (gGroundType == 4) {
-        gPathGroundScroll = player->zPathVel;
-    }
+    } else {
+        if(sCoopSpawnPrototype && gLevelMode==LEVELMODE_ON_RAILS && player->form==FORM_ARWING) {
+            // Advance the shared rail at cruise speed; personal maneuvers use camDist.
+            player->pos.z -= player->vel.z + player->baseSpeed;
+            player->zPathVel=player->baseSpeed;
+        } else player->zPathVel=-player->vel.z;
+        player->zPath += player->zPathVel;
 
-    if (!gBossActive && (player->zPath > 500000.0f)) {
-        player->zPath = 0.0f;
-        player->pos.z = 0.0f;
-        gObjectLoadIndex = 0;
-        Play_ClearObjectData();
+        gPathVelZ = player->zPathVel;
+        gPathProgress = player->zPath;
+        gPathTexScroll += player->zPathVel;
+
+        if (gGroundType == 4) {
+            gPathGroundScroll = player->zPathVel;
+        }
+
+        if (!gBossActive && (player->zPath > 500000.0f)) {
+            player->zPath = 0.0f;
+            player->pos.z = 0.0f;
+            gObjectLoadIndex = 0;
+            Play_ClearObjectData();
+        }
     }
     player->trueZpos = player->pos.z + player->camDist;
     player->bankAngle = player->rot.z + player->zRotBank + player->zRotBarrelRoll;
@@ -3662,6 +3911,17 @@ void Player_UpdatePath(Player* player) {
         } else {
             break;
         }
+    }
+
+    if (sCoopSpawnPrototype && (player->num > 0)) {
+        player->xPath = gPlayer[0].xPath;
+        player->yPath = gPlayer[0].yPath;
+        player->xPathTarget = gPlayer[0].xPathTarget;
+        player->yPathTarget = gPlayer[0].yPathTarget;
+        player->pathChangeTimer = gPlayer[0].pathChangeTimer;
+        player->yRot_114 = gPlayer[0].yRot_114;
+        player->xRot_120 = gPlayer[0].xRot_120;
+        return;
     }
 
     if (gCurrentLevel == LEVEL_UNK_15) {
@@ -3757,7 +4017,7 @@ void Player_MoveArwing360(Player* player) {
 
     sp7C = -gInputPress->stick_x;
 
-    sp78 = gInputPress->stick_y * (CVarGetInteger("gInvertYAxis", 0) == 1 ? -1 : 1);
+    sp78 = gInputPress->stick_y * (CoopNetwork_PlayerSetting(player->num, "gInvertYAxis", 0) == 1 ? -1 : 1);
 
     Math_SmoothStepToAngle(&player->aerobaticPitch, 0.0f, 0.1f, 5.0f, 0.01f);
     Matrix_RotateZ(gCalcMatrix, -player->zRotBank * M_DTOR, MTXF_NEW);
@@ -3973,6 +4233,12 @@ void Player_PerformLoop(Player* player) {
         player->pos.y = player->pathFloor + player->yPath;
         player->vel.y = 0.0f;
     }
+    if (sCoopSpawnPrototype && gLevelMode == LEVELMODE_ON_RAILS) {
+        // The loop belongs to this ship; the common route continues moving forward.
+        player->camDist += player->vel.z + player->baseSpeed;
+        player->camDist = CLAMP(player->camDist, -575.0f, 280.0f);
+        player->vel.z = -player->baseSpeed;
+    }
     player->pos.z += player->vel.z;
     player->trueZpos = player->pos.z;
     Player_DamageEffects(player);
@@ -4003,7 +4269,7 @@ void Player_MoveArwingOnRails(Player* player) {
     }
 
     stickX = -gInputPress->stick_x;
-    stickY = gInputPress->stick_y * (CVarGetInteger("gInvertYAxis", 0) == 1 ? -1 : 1);
+    stickY = gInputPress->stick_y * (CoopNetwork_PlayerSetting(player->num, "gInvertYAxis", 0) == 1 ? -1 : 1);
 
     Math_SmoothStepToAngle(&player->aerobaticPitch, 0.0f, 0.1f, 5.0f, 0.01f);
 
@@ -4571,6 +4837,67 @@ void Player_Setup(Player* playerx) {
     s16 sp2E;
     Player* player = playerx; // fake?
 
+    if (sCoopSpawnPrototype && (player->num > 0)) {
+        // Copy the initialized flight configuration, without running campaign setup twice.
+        int role=player->num;
+        *player = gPlayer[0];
+        player->num = role;
+        player->state = PLAYERSTATE_ACTIVE;
+        if (gCurrentLevel == LEVEL_MACBETH) {
+            // Keep the Landmaster's mission progress, but give its companion normal flight controls.
+            player->form = FORM_ARWING;
+            player->sfx.form = FORM_ARWING;
+            player->gravity = 0.0f;
+            player->baseSpeed = gArwingSpeed;
+            player->pathHeight = 680.0f;
+            player->pathFloor = gGroundHeight + 40.0f;
+            player->unk_0A8 = 3000.0f;
+            player->unk_148 = player->unk_14C = 0.77699995f;
+            player->pos.y = fmaxf(player->pos.y, player->yPath + gGroundHeight + 350.0f);
+            player->vel.y = player->rot.x = player->rot.z = 0.0f;
+            player->grounded = false;
+            player->wingPosition = gLevelType;
+            player->unk_190 = player->unk_194 = 1.0f;
+            player->cam.eye.y = player->pos.y * player->unk_148 + 50.0f;
+            player->cam.at.y = player->pos.y * player->unk_14C + 20.0f;
+        }
+        player->pos.x += role==1 ? 180.0f : role==2 ? -180.0f : 360.0f;
+        if (gLevelMode == LEVELMODE_ON_RAILS) {
+            player->pos.x = fminf(player->pos.x, player->xPath + player->pathWidth - 40.0f);
+        }
+        player->cam.eye.x += player->pos.x - gPlayer[0].pos.x;
+        player->cam.at.x += player->pos.x - gPlayer[0].pos.x;
+        player->basePos = player->pos;
+        player->draw = true;
+        player->alternateView = false;
+        player->csState = player->csTimer = player->csEventTimer = 0;
+        player->shields = 255;
+        player->damage = player->heal = player->hitTimer = player->radioDamageTimer = 0;
+        player->mercyTimer = 60;
+        player->shotTimer = 0;
+        player->boostMeter = 0.0f;
+        player->boostActive = player->boostCooldown = false;
+        player->boostSpeed = 0.0f;
+        player->somersault = false;
+        player->rollState = player->rollTimer = player->rollInputTimerL = player->rollInputTimerR = 0;
+        player->arwing.leftWingState = player->arwing.rightWingState = WINGSTATE_INTACT;
+        player->arwing.laserGunsYpos = gLaserStrength[role] > LASERS_SINGLE ? -10.0f : 0.0f;
+        sCoopGoldRingCount[role] = 0;
+        sCoopAllRangeEntry &= ~(1u<<role);
+        gBombCount[role] = 3;
+        gLifeCount[role] = 2;
+        gLeftWingHealth[role] = gRightWingHealth[role] = gExpertMode ? 10 : 60;
+        gChargeTimers[role] = gHasShield[role] = gShieldTimer[role] = 0;
+        gUturnDownTimers[role] = gUturnBrakeTimers[role] = gLoopDownTimers[role] = gLoopBoostTimers[role] = 0;
+        gRightWingFlashTimer[role] = gLeftWingFlashTimer[role] = 0;
+        gRightWingDebrisTimer[role] = gLeftWingDebrisTimer[role] = 0;
+        gShieldAlpha[role] = 0.0f;
+        gMuzzleFlashScale[role] = 0.0f;
+        Display_SetupPlayerSfxPos(player);
+        Audio_StartPlayerNoise(role);
+        return;
+    }
+
     gTiStartLandmaster = 0;
     player->shields = 255;
 
@@ -4707,7 +5034,7 @@ void Player_Setup(Player* playerx) {
 
     char buffer[48] = { "\0" };
     sprintf(buffer, "gCheckpoint.%d.Set", gCurrentLevel);
-    if (CVarGetInteger(buffer, 0)) {
+    if (!CoopNetwork_IsPlaying() && CVarGetInteger(buffer, 0)) {
         sprintf(buffer, "gCheckpoint.%d.gSavedGroundSurface", gCurrentLevel);
         gSavedGroundSurface = CVarGetInteger(buffer, gSavedGroundSurface);
         sprintf(buffer, "gCheckpoint.%d.gSavedPathProgress", gCurrentLevel);
@@ -5225,7 +5552,8 @@ void Player_ArwingBoost(Player* player) {
                 if (player->boostSpeed > 30.0f) {
                     player->boostSpeed = 30.0f;
                 }
-                Math_SmoothStepToF(&player->camDist, -400.0f, 0.1f, 30.0f, 0.0f);
+                Math_SmoothStepToF(&player->camDist, sCoopSpawnPrototype && gLevelMode == LEVELMODE_ON_RAILS ? -575.0f : -400.0f, 0.1f,
+                                   30.0f, 0.0f);
                 player->sfx.boost = 1;
                 Math_SmoothStepToF(&D_ctx_801779A8[player->num], 50.0f, 1.0f, 10.0f, 0.0f);
             }
@@ -5323,7 +5651,8 @@ void Player_ArwingBrake(Player* player) {
                 player->boostSpeed = -20.0f;
             }
 
-            Math_SmoothStepToF(&player->camDist, 180.0f, 0.1f, 10.0f, 0.0f);
+            Math_SmoothStepToF(&player->camDist, sCoopSpawnPrototype && gLevelMode == LEVELMODE_ON_RAILS ? 280.0f : 180.0f, 0.1f,
+                               sCoopSpawnPrototype && gLevelMode == LEVELMODE_ON_RAILS ? 17.5f : 10.0f, 0.0f);
             player->sfx.brake = true;
             Math_SmoothStepToF(&D_ctx_801779A8[player->num], 25.0f, 1.0f, 5.0f, 0.0f);
         }
@@ -5340,7 +5669,13 @@ void Player_ArwingBrake(Player* player) {
             }
         }
     }
-    Math_SmoothStepToF(&player->camDist, 0.0f, 0.1f, 5.0f, 0.0f);
+    if (sCoopSpawnPrototype && gLevelMode == LEVELMODE_ON_RAILS) {
+        // Let the maneuver finish before easing this ship back into formation.
+        if (!player->somersault && !player->sfx.boost && !player->sfx.brake)
+            Math_SmoothStepToF(&player->camDist, 0.0f, 0.1f, 5.0f, 0.0f);
+    } else {
+        Math_SmoothStepToF(&player->camDist, 0.0f, 0.1f, 5.0f, 0.0f);
+    }
 }
 
 void Player_TankBoostBrake(Player* player) {
@@ -5626,7 +5961,7 @@ void Player_UpdateShields(Player* player) {
         if (player->damage <= 0) {
             player->damage = 0;
         }
-        if (!CVarGetInteger("gInvincible", 0)) {
+        if (!CoopNetwork_GameSetting("gInvincible", 0)) {
             player->shields -= 2;
         }
         if (player->shields <= 0) {
@@ -5642,8 +5977,8 @@ void Player_UpdateShields(Player* player) {
             player->heal = 0;
         }
         player->shields += 2;
-        if (player->shields >= Play_GetMaxShields()) {
-            player->shields = Play_GetMaxShields();
+        if (player->shields >= Play_GetMaxShieldsForPlayer(player->num)) {
+            player->shields = Play_GetMaxShieldsForPlayer(player->num);
             player->heal = 0;
             Audio_KillSfxById(NA_SE_TEAM_SHIELD_UP);
         }
@@ -5674,6 +6009,14 @@ void Play_dummy_800B41E0(Player* player) {
 
 void Player_Down(Player* player) {
     player->state = PLAYERSTATE_DOWN;
+
+    if (sCoopSpawnPrototype && (player->num>0 || Play_IsPlayerFlying(1) || (CoopNetwork_IsPlaying() && (Play_IsPlayerFlying(2) || Play_IsPlayerFlying(3))))) {
+        player->draw = false;
+        player->shields = 0;
+        Audio_StopPlayerNoise(player->num);
+        Audio_KillSfxBySource(player->sfxSource);
+        return;
+    }
 
     if (!gVersusMode) {
         SEQCMD_STOP_SEQUENCE(SEQ_PLAYER_BGM, 1);
@@ -5869,7 +6212,63 @@ void Player_LowHealthMsg(Player* player) {
     }
 }
 
+// Rejoin after Fox's scripted all-range entry without replacing equipment or damage state.
+void Player_EnterCoopAllRange(Player* player) {
+    player->pos = gPlayer[0].pos;
+    player->pos.x += player->num==2 ? -180.0f : 180.0f*player->num;
+    player->trueZpos = player->pos.z;
+    player->vel = gPlayer[0].vel;
+    player->rot = gPlayer[0].rot;
+    player->yRot_114 = gPlayer[0].yRot_114;
+    player->xRot_120 = gPlayer[0].xRot_120;
+    player->aerobaticPitch = 0.0f;
+    player->somersault = false;
+    player->zPath = player->zPathVel = 0.0f;
+    player->camDist = gPlayer[0].camDist;
+    player->cam = gPlayer[0].cam;
+    player->cam.eye.x += 180.0f;
+    player->cam.at.x += 180.0f;
+    player->camRoll = gPlayer[0].camRoll;
+    player->mercyTimer = 60;
+    Display_SetupPlayerSfxPos(player);
+    sCoopAllRangeEntry &= ~(1u<<player->num);
+}
+
 // lots of fakery
+// Andross teleports the leader into the escape tunnel twice: intro and control release.
+// Apply the same handoff to every living participant before local steering resumes.
+void Play_CoopEnterAndrossEscape(bool active) {
+    if (!CoopNetwork_IsPlaying() || CoopNetwork_IsClient()) return;
+    Player* leader = &gPlayer[0];
+    for (int role = 1; role < Play_GetPlayerCount(); role++) {
+        Player* player = &gPlayer[role];
+        if (!CoopNetwork_HumanPresent(Play_GetHumanPlayerNumber(role)) ||
+            player->state == PLAYERSTATE_DOWN || player->state == PLAYERSTATE_NEXT) continue;
+        player->pos = leader->pos;
+        player->pos.z += (role - 2) * 100.0f;
+        player->pos.y += 60.0f;
+        player->vel = leader->vel;
+        player->rot = leader->rot;
+        player->trueZpos = player->pos.z;
+        player->camDist = 0.0f;
+        player->yRot_114 = leader->yRot_114;
+        player->xRot_120 = leader->xRot_120;
+        player->zRotBank = leader->zRotBank;
+        player->zRotBarrelRoll = player->aerobaticPitch = 0.0f;
+        player->boostSpeed = 0.0f;
+        player->somersault = false;
+        player->camRoll = leader->camRoll;
+        player->cam = leader->cam;
+        player->baseSpeed = leader->baseSpeed;
+        player->unk_014 = leader->unk_014;
+        player->unk_018 = leader->unk_018;
+        player->unk_01C = leader->unk_01C;
+        player->state = active ? PLAYERSTATE_ACTIVE : PLAYERSTATE_STANDBY;
+        player->draw = active;
+        if (active) Camera_Update360(player, true);
+    }
+}
+
 void Player_Update(Player* player) {
     f32 sp1CC;
     f32 sp1C8;
@@ -5877,16 +6276,42 @@ void Player_Update(Player* player) {
     s32 i;
     Vec3f sp58[30];
     s32 pad;
-    CALL_EVENT(PlayerPreUpdateEvent, player);
-    if (gVersusMode) {
-        gInputHold = &gControllerHold[player->num];
-        gInputPress = &gControllerPress[player->num];
-        gControllerRumble = &gControllerRumbleFlags[player->num];
-    } else {
-        gInputHold = &gControllerHold[gMainController];
-        gInputPress = &gControllerPress[gMainController];
-        gControllerRumble = &gControllerRumbleFlags[gMainController];
+    if (CoopNetwork_ExtraWeaponsAllowed(player->num)) gBombCount[player->num] = 9;
+    if (CoopNetwork_IsPlaying() && !CoopNetwork_HumanPresent(Play_GetHumanPlayerNumber(player->num))) {
+        player->draw = false;
+        return;
     }
+    if (sCoopSpawnPrototype && (player->num > 0)) {
+        // Fox owns campaign cutscenes; either ship may perform its own arena U-turn.
+        if (!Play_IsPlayerFlying(0) ||
+            ((player->state != PLAYERSTATE_INIT) && (player->state != PLAYERSTATE_ACTIVE) &&
+             (player->state != PLAYERSTATE_U_TURN))) {
+            player->draw = false;
+            Player pose;
+            if (Display_GetCoopWingmanPose(player->num, &pose) && pose.draw &&
+                pose.form != FORM_NONE && player->state != PLAYERSTATE_DOWN) {
+                player->sfx.form = pose.form; player->sfx.levelType = gLevelType;
+                player->sfx.boost = pose.sfx.boost; player->sfx.brake = pose.sfx.brake;
+                Display_SetupPlayerSfxPos(player);
+                Audio_KeepPlayerNoise(player->num);
+            } else {
+                Audio_StopPlayerNoise(player->num);
+            }
+            return;
+        }
+        if ((sCoopAllRangeEntry & (1u<<player->num)) && (player->state == PLAYERSTATE_ACTIVE)) {
+            Player_EnterCoopAllRange(player);
+        }
+        if (!player->draw && (player->state != PLAYERSTATE_INIT)) {
+            player->draw = true;
+            Audio_StartPlayerNoise(player->num);
+        }
+    }
+    CALL_EVENT(PlayerPreUpdateEvent, player);
+    s32 controller = Play_GetControllerForPlayer(player->num);
+    gInputHold = &gControllerHold[controller];
+    gInputPress = &gControllerPress[controller];
+    gControllerRumble = &gControllerRumbleFlags[controller];
 
     D_ctx_80177990[player->num] += (s32) D_ctx_801779A8[player->num];
     Math_SmoothStepToF(&D_ctx_801779A8[player->num], 0.0f, 1.0f, 1.5f, 0.0f);
@@ -6042,7 +6467,14 @@ void Player_Update(Player* player) {
             player->alternateView = false;
             gPauseEnabled = false;
             Player_UpdateShields(player);
+            s32 endingTicks = CoopGame_EndingTicks();
             Cutscene_LevelComplete(player);
+            if (endingTicks > 1 && player->state == PLAYERSTATE_LEVEL_COMPLETE) {
+                // The first tick's timers ran in Player_UpdateEffects above.
+                if (player->csTimer > 0) player->csTimer--;
+                if (player->csEventTimer > 0) player->csEventTimer--;
+                Cutscene_LevelComplete(player);
+            }
             Player_WaterEffects(player);
             gShowHud = gChargeTimers[player->num] = 0;
             break;
@@ -6097,6 +6529,8 @@ void Player_Update(Player* player) {
             break;
 
         case PLAYERSTATE_NEXT:
+            // A faster client outro must wait for the host's campaign handoff.
+            if (!CoopGame_CanLeaveMission()) break;
             gShowHud = false;
 
             if (!gVersusMode) {
@@ -6614,7 +7048,7 @@ void Camera_SetStarfieldPos(f32 xEye, f32 yEye, f32 zEye, f32 xAt, f32 yAt, f32 
     tempf = sqrtf(SQ(zEye - zAt) + SQ(xEye - xAt));
     pitch = -Math_Atan2F(yEye - yAt, tempf);
 
-    // Adjust yaw to stay within the range [-π/2, π/2]
+    // Adjust yaw to stay within the range [-Ãâ‚¬/2, Ãâ‚¬/2]
     if (yaw >= M_PI / 2) {
         yaw -= M_PI;
     }
@@ -6662,6 +7096,9 @@ void Camera_Update360(Player* player, bool arg1) {
 }
 
 void Camera_Update(Player* player) {
+    // Campaign cutscenes own the shared gCsCam targets. A hidden second ship
+    // may still be ACTIVE, but its gameplay camera must not overwrite them.
+    if (sCoopSpawnPrototype && player->num > 0 && !Play_IsPlayerFlying(0)) return;
     switch (player->state) {
         case PLAYERSTATE_ACTIVE:
             switch (gLevelMode) {
@@ -6817,8 +7254,48 @@ void Camera_SetupLights(Player* player) {
     gLight2z = dest.z;
 }
 
-void Play_UpdateLevel(void) {
+static s32 Player_UpdateSolarHeat(Player* player) {
     s32 cycleMask = 0;
+    s32 heightParam = 0;
+    if (player->pos.y > 600.0f) {
+        cycleMask = 8 - 1;
+        heightParam = 5;
+    } else if (player->pos.y > 500.0f) {
+        cycleMask = 8 - 1;
+        heightParam = 4;
+    } else if (player->pos.y > 400.0f) {
+        cycleMask = 4 - 1;
+        heightParam = 3;
+    } else if (player->pos.y > 300.0f) {
+        cycleMask = 4 - 1;
+        heightParam = 2;
+    } else if (player->pos.y > 200.0f) {
+        cycleMask = 2 - 1;
+        heightParam = 1;
+    } else {
+        cycleMask = 0;
+    }
+
+    if ((player->state == PLAYERSTATE_ACTIVE) && ((gGameFrameCount & cycleMask) == 0)) {
+        if (!CoopNetwork_IsClient() && !CoopNetwork_GameSetting("gInvincible", 0)) {
+            player->shields--;
+        }
+        if (player->shields <= 0) {
+            player->shields = 0;
+        }
+        if (player->heal == 0) {
+            if (player->shields == 50) {
+                Player_PlaySfx(player->sfxSource, NA_SE_SHIELD_WARNING1, player->num);
+            } else if (player->shields == 100) {
+                Player_PlaySfx(player->sfxSource, NA_SE_SHIELD_WARNING0, player->num);
+            }
+        }
+    }
+
+    return heightParam;
+}
+
+void Play_UpdateLevel(void) {
     s32 sp40;
     f32 sp3C;
     u8 shields;
@@ -6922,45 +7399,9 @@ void Play_UpdateLevel(void) {
             }
             Lib_Texture_Mottle(D_SO_601E1E8, D_SO_6020F60, 3);
 
-            if (gPlayer[0].pos.y > 600.0f) {
-                cycleMask = 8 - 1;
-                heightParam = 5;
-            } else if (gPlayer[0].pos.y > 500.0f) {
-                cycleMask = 8 - 1;
-                heightParam = 4;
-            } else if (gPlayer[0].pos.y > 400.0f) {
-                cycleMask = 4 - 1;
-                heightParam = 3;
-            } else if (gPlayer[0].pos.y > 300.0f) {
-                cycleMask = 4 - 1;
-                heightParam = 2;
-            } else if (gPlayer[0].pos.y > 200.0f) {
-                cycleMask = 2 - 1;
-                heightParam = 1;
-            } else if (gPlayer[0].pos.y > 100.0f) {
-                cycleMask = 1 - 1;
-                heightParam = 0;
-            } else {
-                cycleMask = 1 - 1;
-#ifdef AVOID_UB
-                heightParam = 0;
-#endif
-            }
-
-            if ((gPlayer[0].state == PLAYERSTATE_ACTIVE) && ((gGameFrameCount & cycleMask) == 0)) {
-                if (!CVarGetInteger("gInvincible", 0)) {
-                    gPlayer[0].shields--;
-                }
-                if (gPlayer[0].shields <= 0) {
-                    gPlayer[0].shields = 0;
-                }
-                if (gPlayer[0].heal == 0) {
-                    if (gPlayer[0].shields == 50) {
-                        AUDIO_PLAY_SFX(NA_SE_SHIELD_WARNING1, gDefaultSfxSource, 4);
-                    } else if (gPlayer[0].shields == 100) {
-                        AUDIO_PLAY_SFX(NA_SE_SHIELD_WARNING0, gDefaultSfxSource, 4);
-                    }
-                }
+            heightParam = Player_UpdateSolarHeat(&gPlayer[0]);
+            if (Play_GetPlayerCount() >= 2) {
+                for(int role=1;role<Play_GetPlayerCount();role++)if(Play_IsPlayerFlying(role))Player_UpdateSolarHeat(&gPlayer[role]);
             }
 
             shields = MIN(gPlayer[0].shields, 255);
@@ -7015,7 +7456,111 @@ void Play_UpdateLevel(void) {
     }
 }
 
+void Play_SetCoopLeaderHuman(s32 human) {
+    if ((Play_GetPlayerCount() < 2) || human < 1 || human > Play_GetPlayerCount() ||
+        Play_GetHumanPlayerNumber(0) == human) {
+        return;
+    }
+
+    int other=-1;for(int role=1;role<Play_GetPlayerCount();role++)if(Play_GetHumanPlayerNumber(role)==human)other=role;
+    if(other<0)return;
+    // Slot zero owns campaign scripts. Move the survivor and its owned state
+    // into that role between updates, while retaining the human/controller identity.
+    for (s32 i = 0; i < Play_GetPlayerCount(); i++) {
+        Audio_StopPlayerNoise(i);
+        Audio_KillSfxBySource(gPlayer[i].sfxSource);
+    }
+    Player deadPlayer = gPlayer[0];
+    gPlayer[0] = gPlayer[other];
+    gPlayer[other] = deadPlayer;
+    gPlayer[0].num = 0;
+    gPlayer[other].num = other;
+    gPlayer[0].draw = true;
+    gPlayer[other].draw = false;
+    if ((gLevelMode == LEVELMODE_ON_RAILS) || (gLevelMode == LEVELMODE_TURRET)) {
+        // The companion was suspended during the death frame; keep world scrolling continuous.
+        gPlayer[0].zPath = gPathProgress;
+        gPlayer[0].pos.z = deadPlayer.pos.z;
+        gPlayer[0].trueZpos = gPlayer[0].pos.z + gPlayer[0].camDist;
+        gPlayer[0].zPathVel = deadPlayer.zPathVel;
+        gPlayer[0].vel.z = deadPlayer.vel.z;
+    }
+    int savedHuman=sCoopHumans[0];sCoopHumans[0]=sCoopHumans[other];sCoopHumans[other]=savedHuman;
+    sCoopPlayersSwapped = sCoopHumans[0]!=1;
+
+#define SWAP_COOP_STATE(array)                         \
+    do {                                              \
+        u8 saved[sizeof((array)[0])];                  \
+        memcpy(saved, &(array)[0], sizeof(saved));     \
+        memcpy(&(array)[0], &(array)[other], sizeof(saved)); \
+        memcpy(&(array)[other], saved, sizeof(saved));     \
+    } while (0)
+    SWAP_COOP_STATE(gLaserStrength);
+    SWAP_COOP_STATE(gBombCount);
+    SWAP_COOP_STATE(gCoopBombTier);
+    SWAP_COOP_STATE(gLifeCount);
+    SWAP_COOP_STATE(gPlayerForms);
+    SWAP_COOP_STATE(gPlayerScores);
+    SWAP_COOP_STATE(gBoostButton);
+    SWAP_COOP_STATE(gBrakeButton);
+    SWAP_COOP_STATE(gShootButton);
+    SWAP_COOP_STATE(gBombButton);
+    SWAP_COOP_STATE(gChargeTimers);
+    SWAP_COOP_STATE(gUturnDownTimers);
+    SWAP_COOP_STATE(gUturnBrakeTimers);
+    SWAP_COOP_STATE(gLoopDownTimers);
+    SWAP_COOP_STATE(gLoopBoostTimers);
+    SWAP_COOP_STATE(gMuzzleFlashScale);
+    SWAP_COOP_STATE(gShieldAlpha);
+    SWAP_COOP_STATE(gHasShield);
+    SWAP_COOP_STATE(gShieldTimer);
+    SWAP_COOP_STATE(gRightWingHealth);
+    SWAP_COOP_STATE(gLeftWingHealth);
+    SWAP_COOP_STATE(gRightWingFlashTimer);
+    SWAP_COOP_STATE(gLeftWingFlashTimer);
+    SWAP_COOP_STATE(gRightWingDebrisTimer);
+    SWAP_COOP_STATE(gLeftWingDebrisTimer);
+    SWAP_COOP_STATE(gControllerRumbleTimers);
+    SWAP_COOP_STATE(D_ctx_80177990);
+    SWAP_COOP_STATE(D_ctx_801779A8);
+    SWAP_COOP_STATE(gPlayerGlareAlphas);
+    SWAP_COOP_STATE(gPlayerGlareReds);
+    SWAP_COOP_STATE(gPlayerGlareGreens);
+    SWAP_COOP_STATE(gPlayerGlareBlues);
+    for (s32 i = 0; i < ARRAY_COUNT(gActors); i++) {
+        SWAP_COOP_STATE(gActors[i].lockOnTimers);
+    }
+#undef SWAP_COOP_STATE
+    s32 deadGoldRings = gGoldRingCount[0];
+    gGoldRingCount[0] = sCoopGoldRingCount[other];
+    gGoldRingCount[1] = gGoldRingCount[0]; // Solo HUD animation follows the new leader.
+    sCoopGoldRingCount[other] = deadGoldRings;
+    for (s32 i = 0; i < ARRAY_COUNT(gPlayerShots); i++) {
+        if ((gPlayerShots[i].sourceId == 0) || (gPlayerShots[i].sourceId == other)) {
+            gPlayerShots[i].sourceId = gPlayerShots[i].sourceId==0 ? other : 0;
+        }
+    }
+    for (s32 i = 0; i < ARRAY_COUNT(gItems); i++) {
+        if (gItems[i].collected && (gItems[i].playerNum==0 || gItems[i].playerNum==other)) {
+            gItems[i].playerNum = gItems[i].playerNum==0 ? other : 0;
+        }
+    }
+    Display_SetupPlayerSfxPos(&gPlayer[0]);
+    Display_SetupPlayerSfxPos(&gPlayer[other]);
+    for (s32 i = 0; i < Play_GetPlayerCount(); i++) if (Play_IsPlayerFlying(i)) Audio_StartPlayerNoise(i);
+    gShowHud = true;
+}
+
+void Play_UpdateCoopLeader(void) {
+    if(CoopNetwork_IsClient() || Play_GetPlayerCount()<2 || gPlayer[0].state!=PLAYERSTATE_DOWN)return;
+    for(int role=1;role<Play_GetPlayerCount();role++)if(CoopNetwork_HumanPresent(Play_GetHumanPlayerNumber(role)) && Play_IsPlayerFlying(role)) {Play_SetCoopLeaderHuman(Play_GetHumanPlayerNumber(role));return;}
+}
+
 void Play_Update(void) {
+    Radio_UpdatePlayerMessage();
+    // Keep the existing camera, ships and native scene events intact while guests speak.
+    if(Radio_HoldPlayerScene() && gPlayer && gPlayer[0].state!=PLAYERSTATE_INIT)return;
+    Display_AdvanceLaserLights();
     s32 i;
 
     Play_UpdateFillScreen();
@@ -7030,18 +7575,36 @@ void Play_Update(void) {
         }
     }
 
-    for (i = 0; i < gCamCount; i++) {
+    for (i = 0; i < Play_GetPlayerCount(); i++) {
         gPlayer[i].num = gPlayerNum = i;
         Player_Update(&gPlayer[i]);
+    }
+
+    Play_UpdateCoopLeader();
+
+    CoopNetwork_AfterPlayers(); // Capture completed shot setup before its first flight/collision update.
+
+    // Shared world/HUD code continues to observe the mission leader.
+    if (sCoopSpawnPrototype) {
+        gPlayerNum = 0;
+        s32 controller = Play_GetControllerForPlayer(0);
+        gInputHold = &gControllerHold[controller];
+        gInputPress = &gControllerPress[controller];
+        gControllerRumble = &gControllerRumbleFlags[controller];
     }
 
     Object_Update();
     PlayerShot_UpdateAll();
     BonusText_Update();
 
-    for (i = 0; i < gCamCount; i++) {
+    for (i = 0; i < Play_GetPlayerCount(); i++) {
         gPlayer[i].num = gPlayerNum = i;
+        gInputPress = &gControllerPress[Play_GetControllerForPlayer(i)];
         Camera_Update(&gPlayer[i]);
+    }
+    if (sCoopSpawnPrototype) {
+        gPlayerNum = 0;
+        gInputPress = &gControllerPress[Play_GetControllerForPlayer(0)];
     }
 
     gCameraShakeY = 0.0f;
@@ -7106,6 +7669,8 @@ void Play_Main(void) {
 
     Math_SmoothStepToF(&gFovY, fovYtarget, 0.1f, 5.0f, 0.0f);
 
+    // A repeated cutscene frame cannot clear and recreate a live boss arena.
+    if (gChangeTo360 && gLevelMode == LEVELMODE_ALL_RANGE) gChangeTo360 = false;
     if (gChangeTo360) {
         gChangeTo360 = false;
         gLevelMode = LEVELMODE_ALL_RANGE;
@@ -7130,12 +7695,15 @@ void Play_Main(void) {
             Training_Setup360();
         }
 
-        Play_SetupZPos360(&gPlayer[0].pos.z);
-        Play_SetupZPos360(&gPlayer[0].trueZpos);
-
-        gPlayer[0].cam.eye.z += 15000.0f;
-        gPlayer[0].cam.at.z += 15000.0f;
-        gPlayer[0].zPath = gPlayer[0].zPathVel = gPathVelZ = gPathProgress = 0.0f;
+        for (i = 0; i < Play_GetPlayerCount(); i++) {
+            Play_SetupZPos360(&gPlayer[i].pos.z);
+            Play_SetupZPos360(&gPlayer[i].trueZpos);
+            gPlayer[i].cam.eye.z += 15000.0f;
+            gPlayer[i].cam.at.z += 15000.0f;
+            gPlayer[i].zPath = gPlayer[i].zPathVel = 0.0f;
+        }
+        sCoopAllRangeEntry = sCoopSpawnPrototype ? ((1u<<Play_GetPlayerCount())-2u) : 0;
+        gPathVelZ = gPathProgress = 0.0f;
     }
 
     if (gPlayState != PLAY_PAUSE) {
@@ -7151,6 +7719,7 @@ void Play_Main(void) {
             break;
 
         case PLAY_INIT:
+            CoopNetwork_SceneReset();
             Play_Init();
             sMusicVolume = gVolumeSettings[AUDIO_TYPE_MUSIC];
             sVoiceVolume = gVolumeSettings[AUDIO_TYPE_VOICE];
@@ -7170,13 +7739,14 @@ void Play_Main(void) {
                 Play_Update();
             }
 
-            if ((gControllerPress[gMainController].button & START_BUTTON) &&
+            if (!CoopNetwork_IsClient() && !Radio_HoldPlayerScene() &&
+                ((gControllerPress[gMainController].button & START_BUTTON) || CVarGetInteger("gCheatSkipIntro", 0)) &&
                 (gPlayer[0].state == PLAYERSTATE_LEVEL_INTRO) &&
-                gSaveFile.save.data.planet[sSaveSlotFromLevel[gCurrentLevel]].normalClear) {
+                (CVarGetInteger("gCheatSkipIntro", 0) || gSaveFile.save.data.planet[sSaveSlotFromLevel[gCurrentLevel]].normalClear)) {
                 Audio_ClearVoice();
                 Audio_SetEnvSfxReverb(0);
                 Play_ClearObjectData();
-                for (i = 0; i < gCamCount; i++) {
+                for (i = 0; i < Play_GetPlayerCount(); i++) {
                     Audio_KillSfxBySource(gPlayer[i].sfxSource);
                     Audio_StopPlayerNoise(i);
                 }
@@ -7193,7 +7763,7 @@ void Play_Main(void) {
                 Versus_Main();
             }
 
-            if ((gControllerPress[gMainController].button & START_BUTTON) && gPauseEnabled) {
+            if (!CoopNetwork_IsClient() && (gControllerPress[gMainController].button & START_BUTTON) && gPauseEnabled) {
                 Audio_PlayPauseSfx(1);
                 gPlayState = PLAY_PAUSE;
                 D_ctx_80177868 = 4;
@@ -7223,7 +7793,7 @@ void Play_Main(void) {
                 }
             }
 
-            if ((D_ctx_80177868 == 4) && (gControllerPress[gMainController].button & START_BUTTON) && gPauseEnabled) {
+            if (!CoopNetwork_IsClient() && (D_ctx_80177868 == 4) && (gControllerPress[gMainController].button & START_BUTTON) && gPauseEnabled) {
                 Audio_PlayPauseSfx(0);
                 gPlayState = PLAY_UPDATE;
                 gDrawMode = DRAW_PLAY;

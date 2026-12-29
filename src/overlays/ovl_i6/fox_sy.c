@@ -87,9 +87,7 @@ void SectorY_SyShogun_Init(SyShogun* this) {
         if (gPlayer[0].state == PLAYERSTATE_START_360) {
             this->obj.pos.z = -28900.0f;
             gScenery360[SHOGUN_SHIP].obj.pos.z = -30000.0f;
-            
-            // @port: Fix crash with expanded draw distance.
-            gScenery360[SHOGUN_SHIP].info.dList = aSySaruzinDL;
+
         }
 
         this->rot_078.y = 0.0f;
@@ -633,8 +631,6 @@ void SectorY_80199438(SyShogun* this) {
                 Object_Kill(&gActors[D_ctx_80177A10[9]].obj, gActors[D_ctx_80177A10[9]].sfxSource);
                 if ((gBosses[1].obj.status == OBJ_FREE) || (gBosses[2].obj.status == OBJ_FREE)) {
                     gBosses[0].work_04A = 1;
-                    gScenery360[SHOGUN_SHIP].info.dList = aSySaruzinDL;
-                    gScenery360[SHOGUN_SHIP].info.drawType = 0;
                 } else {
                     gPlayer[0].state = PLAYERSTATE_ACTIVE;
                     Camera_UpdateArwing360(&gPlayer[0], true);
@@ -1936,7 +1932,14 @@ void SectorY_SyShogun_Draw(SyShogun* this) {
             Matrix_Translate(gGfxMatrix, this->fwork[1], this->fwork[2], this->fwork[3], MTXF_APPLY);
             Matrix_Scale(gGfxMatrix, sp9C, sp9C, sp9C, MTXF_APPLY);
             Matrix_SetGfxMtx(&gMasterDisp);
+#ifdef STARSHIP_RTX_PREVIEW
+            gDPNoOpTag(gMasterDisp++, GFX_OBSERVER_ENGINE_SOURCE(9200 + this->index * 2 + 0));
+            gDPNoOpTag(gMasterDisp++, GFX_OBSERVER_ENGINE_BEGIN);
+#endif
             gSPDisplayList(gMasterDisp++, aOrbDL);
+#ifdef STARSHIP_RTX_PREVIEW
+            gDPNoOpTag(gMasterDisp++, GFX_OBSERVER_EMISSION_END);
+#endif
 
             // @port Pop the transform id.
             FrameInterpolation_RecordCloseChild();
@@ -1956,16 +1959,23 @@ void SectorY_SyShogun_Draw(SyShogun* this) {
             Matrix_Scale(gGfxMatrix, this->fwork[34], this->fwork[34], this->fwork[34], MTXF_APPLY);
             Matrix_RotateX(gGfxMatrix, -this->obj.rot.x * M_DTOR, MTXF_APPLY);
             Matrix_RotateZ(gGfxMatrix, -this->obj.rot.z * M_DTOR, MTXF_APPLY);
-            sp98 = gPlayer[0].cam.eye.x - this->obj.pos.x;
-            sp94 = gPlayer[0].cam.eye.y - this->obj.pos.y;
-            sp90 = gPlayer[0].cam.eye.z - (this->obj.pos.z + gPathProgress);
+            sp98 = gPlayer[gPlayerNum].cam.eye.x - this->obj.pos.x;
+            sp94 = gPlayer[gPlayerNum].cam.eye.y - this->obj.pos.y;
+            sp90 = gPlayer[gPlayerNum].cam.eye.z - (this->obj.pos.z + gPathProgress);
             sp8C = -Math_Atan2F(sp98, sp90);
             sp9C = sqrtf(SQ(sp90) + SQ(sp98));
             sp88 = Math_Atan2F(sp94, sp9C);
             Matrix_RotateY(gGfxMatrix, -sp8C, MTXF_APPLY);
             Matrix_RotateX(gGfxMatrix, -sp88, MTXF_APPLY);
             Matrix_SetGfxMtx(&gMasterDisp);
+#ifdef STARSHIP_RTX_PREVIEW
+            gDPNoOpTag(gMasterDisp++, GFX_OBSERVER_ENGINE_SOURCE(9200 + this->index * 2 + 1));
+            gDPNoOpTag(gMasterDisp++, GFX_OBSERVER_ENGINE_BEGIN);
+#endif
             gSPDisplayList(gMasterDisp++, aOrbDL);
+#ifdef STARSHIP_RTX_PREVIEW
+            gDPNoOpTag(gMasterDisp++, GFX_OBSERVER_EMISSION_END);
+#endif
 
             // @port Pop the transform id.
             FrameInterpolation_RecordCloseChild();
@@ -2323,6 +2333,7 @@ void SectorY_LevelComplete(Player* player) {
                 gFillScreenRed = gFillScreenGreen = gFillScreenBlue = 0;
                 gFillScreenAlphaStep = 8;
                 if (gFillScreenAlpha == 255) {
+                    if (Radio_DeferSceneHandoff(1)) return;
                     Audio_FadeOutAll(10);
                     player->state = PLAYERSTATE_NEXT;
                     player->csTimer = 0;
@@ -2411,6 +2422,7 @@ void SectorY_LevelComplete(Player* player) {
 
         case 1163:
             gShowLevelClearStatusScreen = true;
+            Radio_QueueScenePlayerMessage(1);
             break;
 
         case 1363:
@@ -3455,6 +3467,7 @@ void SectorY_801A0AC0(Player* player) {
             }
 
             if (gCsFrameCount >= 609) {
+                if (Radio_DeferSceneHandoff(0)) return;
                 gActors[7].obj.pos.z = -7100.0f;
                 gActors[8].obj.pos.z = -8100.0f;
                 gActors[9].obj.pos.z = -7100.0f;

@@ -208,7 +208,8 @@ typedef struct Item {
     /* 0x58 */ f32 unk_58;
     /* 0x5C */ f32 sfxSource[3];
     /* 0x68 */ f32 width;
-} Item; // size 0x6C
+    u8 bombUpgrade; // Host-selected variant of a laser upgrade drop.
+} Item; // extended port pickup state
 
 typedef struct Effect {
     /* 0x00 */ Object obj;

@@ -1,9 +1,21 @@
+# Starship RTX and co-op working copy
+
+This fork contains the co-op campaign and optional Windows RTX renderer. RTX and mouse turret aiming are **off by default**. Enable RTX under **Graphics > Full RTX (main window)**, or use the separate preview. Enable independent Arwing mouse aiming under **Settings > Controller > Mouse turret aiming**; left-click fires, hold charges, and release fires the charged shot.
+
+- [Build this fork](docs/RTX-COOP-BUILDING.md)
+- [Co-op setup and implementation](docs/COOP-NETWORK.md)
+- [Latest imported changes and validation](docs/RTX-COOP-RELEASE-NOTES.md)
+
+The current network identity is `starship-coop-78`. Use matching builds on all peers. Game archives, saves, profiles, compiled runtime binaries and local test drivers are not stored in this repository. Supply your own supported game dump using the original extraction workflow below.
+
+---
+
 [comment]: <> (Todo: Make Light Mode Image)
 [comment]: <> (Todo: Make Dark Mode Image)
- 
+
 # Starship
 
-Lead Developers: 
+Lead Developers:
 * [SonicDcer](https://www.github.com/sonicdcer)
 * [Lywx](https://www.github.com/kiritodv)
 
@@ -18,7 +30,7 @@ If you're having any trouble after reading through this `README`, feel free ask 
 Starship does not include any copyrighted assets.  You are required to provide a supported copy of the game.
 
 ### 1. Verify your ROM dump
-The supported ROMs are US 1.0 and US 1.1 Rev A versions. You can verify you have dumped a supported copy of the game by using the SHA-1 File Checksum Online at https://www.romhacking.net/hash/. 
+The supported ROMs are US 1.0 and US 1.1 Rev A versions. You can verify you have dumped a supported copy of the game by using the SHA-1 File Checksum Online at https://www.romhacking.net/hash/.
 
 * The SHA-1 hash for a US 1.0 ROM is D8B1088520F7C5F81433292A9258C1184AFA1457.
 * The SHA-1 hash for a US 1.1 ROM is 09F0D105F476B00EFA5303A3EBC42E60A7753B7A.
@@ -80,7 +92,7 @@ If you're interested in creating and/or packing your own custom asset `.o2r`/`.o
 If you want to manually compile Starship, please consult the [building instructions](https://github.com/HarbourMasters/Starship/blob/main/docs/BUILDING.md).
 
 ### Playtesting
-If you want to playtest a continuous integration build, you can find them at the links below. Keep in mind that these are for playtesting only, and you will likely encounter bugs and possibly crashes. 
+If you want to playtest a continuous integration build, you can find them at the links below. Keep in mind that these are for playtesting only, and you will likely encounter bugs and possibly crashes.
 
 * [Windows](https://nightly.link/HarbourMasters/Starship/workflows/main/main/starship-windows.zip)
 * [macOS](https://nightly.link/HarbourMasters/Starship/workflows/main/main/Starship-mac.zip)

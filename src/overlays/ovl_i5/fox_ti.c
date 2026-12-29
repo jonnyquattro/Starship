@@ -1,3 +1,4 @@
+#include "port/network/CoopNetwork.h"
 /*
  * File: fox_ti.c
  * System: Titania
@@ -5611,5 +5612,33 @@ void Titania_TiGoras_Dying(TiGoras* this) {
         Object_Kill(&this->obj, this->sfxSource);
         gPlayer[0].state = PLAYERSTATE_LEVEL_COMPLETE;
         gPlayer[0].csState = 0;
+    }
+}
+
+// Serialize only the stage-owned numeric inputs consumed by native rendering.
+void Titania_CoopPresentation(CoopStagePresentation* data) {
+    // Client boss initialization is host-owned; provide local storage for draw callbacks.
+    static int clientWork[50];
+    static float clientFloatWork[76];
+    if (data->mode == 1) { D_i5_801BBEF0 = clientWork; D_i5_801BBEF4 = clientFloatWork; }
+    CoopGame_StageInts(data, D_i5_801BBEF0, 50);
+    CoopGame_StageFloats(data, D_i5_801BBEF4, 76);
+    CoopGame_StageVectors(data, D_i5_801BCDC8, 92);
+    CoopGame_StageShorts(data, D_i5_801BD668, ARRAY_COUNT(D_i5_801BD668));
+    CoopGame_StageFloats(data, D_i5_801BD6B0, 34);
+    for (int i = 0; i < 3; i++) for (int j = 0; j < 9; j++) {
+        CoopGame_StageVectors(data, &D_i5_801BD738[i][j].unk_00.pos, 1);
+        CoopGame_StageVectors(data, &D_i5_801BD738[i][j].unk_00.rot, 1);
+        int flags = D_i5_801BD738[i][j].unk_18;
+        CoopGame_StageInts(data, &flags, 1);
+        if (data->mode == 1) D_i5_801BD738[i][j].unk_18 = (u16) flags;
+    }
+    for (int i = 0; i < ARRAY_COUNT(D_i5_801BBF00); i++) {
+        CoopGame_StageVectors(data, &D_i5_801BBF00[i].unk_00.pos, 1);
+        CoopGame_StageVectors(data, &D_i5_801BBF00[i].unk_00.rot, 1);
+        CoopGame_StageVectors(data, &D_i5_801BBF00[i].unk_18, 1);
+        int flags = D_i5_801BBF00[i].unk_26;
+        CoopGame_StageInts(data, &flags, 1);
+        if (data->mode == 1) D_i5_801BBF00[i].unk_26 = (u16) flags;
     }
 }

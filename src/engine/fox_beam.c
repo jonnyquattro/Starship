@@ -1,11 +1,68 @@
 #include "global.h"
+#include "port/network/CoopNetwork.h"
+#include "port/network/CoopCustomization.h"
+
+#include "assets/ast_solar.h"
+#include "assets/ast_zoness.h"
+#include "assets/ast_area_6.h"
+#include "assets/ast_meteo.h"
 #include "assets/ast_landmaster.h"
 #include "assets/ast_aquas.h"
 #include "assets/ast_great_fox.h"
 #include "assets/ast_versus.h"
 #include "port/interpolation/FrameInterpolation.h"
 
+static bool PlayerShot_HasTwinLaser(PlayerShot* shot) {
+    if ((Play_GetPlayerCount() >= 2 && !gVersusMode) && !gVersusMode && shot->sourceId < 4 &&
+        (shot->obj.id == PLAYERSHOT_SINGLE_LASER || shot->obj.id == PLAYERSHOT_TWIN_LASER)) {
+        return shot->obj.id == PLAYERSHOT_TWIN_LASER;
+    }
+    return shot->sourceId >= 0 && shot->sourceId < 4 && gLaserStrength[shot->sourceId] != LASERS_SINGLE;
+}
+
 Vec3f sShotViewPos;
+// Only the host owns damage. A ring can touch each actor slot once per flight.
+static uint8_t sSecondaryActorHits[16][10][60];
+void PlayerShot_ResetSecondaryHits(int slot) {
+    if(slot>=0 && slot<ARRAY_COUNT(gPlayerShots))memset(sSecondaryActorHits[slot],0,sizeof(sSecondaryActorHits[slot]));
+}
+// Secondary weapon loops belong to a projectile, never the ship or default source.
+typedef struct SecondaryShotSound {
+    u32 id;
+    int marker, owner, remaining;
+} SecondaryShotSound;
+static SecondaryShotSound sSecondaryShotSounds[ARRAY_COUNT(gPlayerShots)];
+static void PlayerShot_StopSecondarySound(int slot) {
+    SecondaryShotSound* sound = &sSecondaryShotSounds[slot];
+    if (sound->id) Audio_KillSfxBySourceAndId(gPlayerShots[slot].sfxSource, sound->id);
+    memset(sound, 0, sizeof(*sound));
+}
+void PlayerShot_ResetSecondarySounds(void) {
+    for (int slot = 0; slot < ARRAY_COUNT(gPlayerShots); slot++) PlayerShot_StopSecondarySound(slot);
+}
+void PlayerShot_StartSecondarySound(int slot) {
+    if (slot < 0 || slot >= ARRAY_COUNT(gPlayerShots)) return;
+    PlayerShot_StopSecondarySound(slot);
+    PlayerShot* shot = &gPlayerShots[slot];
+    if (shot->obj.status == SHOT_FREE || !CoopSecondary_IsMarker(shot->unk_60) ||
+        shot->sourceId < 0 || shot->sourceId >= Play_GetPlayerCount()) return;
+    SecondaryShotSound* sound = &sSecondaryShotSounds[slot];
+    sound->id = CoopGame_SecondaryWeaponSound(shot->unk_60);
+    sound->marker = shot->unk_60;
+    sound->owner = shot->sourceId;
+    sound->remaining = CoopGame_SecondaryWeaponDuration(shot->unk_60 - COOP_CARRIER_SHOT_MARKER + 1);
+    memcpy(shot->sfxSource, gPlayer[shot->sourceId].sfxSource, sizeof(shot->sfxSource));
+    Player_PlaySfx(shot->sfxSource, sound->id, shot->sourceId);
+}
+static void PlayerShot_UpdateSecondarySound(int slot) {
+    SecondaryShotSound* sound = &sSecondaryShotSounds[slot];
+    PlayerShot* shot = &gPlayerShots[slot];
+    if (sound->id && (shot->obj.status == SHOT_FREE || shot->unk_60 != sound->marker ||
+                     shot->sourceId != sound->owner || shot->timer <= 0 || --sound->remaining <= 0))
+        PlayerShot_StopSecondarySound(slot);
+}
+static float SecondaryRingRadius(int age) { return 30.0f+fminf(30.0f,age)*7.0f; }
+
 
 void PlayerShot_SetupEffect351(Effect* effect, f32 xPos, f32 yPos, f32 zPos) {
     Effect_Initialize(effect);
@@ -37,12 +94,21 @@ void PlayerShot_SpawnEffect351(f32 xPos, f32 yPos, f32 zPos) {
 }
 
 void PlayerShot_Initialize(PlayerShot* shot) {
+    for(int slot=0;slot<ARRAY_COUNT(gPlayerShots);slot++)
+        if (shot == &gPlayerShots[slot]) {
+            PlayerShot_StopSecondarySound(slot);
+            PlayerShot_ResetSecondaryHits(slot);
+        }
+
     s32 i;
     u8* ptr = (u8*) shot;
 
     for (i = 0; i < sizeof(PlayerShot); i++, ptr++) {
         *ptr = 0;
     }
+    uintptr_t address = (uintptr_t) shot, base = (uintptr_t) gPlayerShots;
+    if (address >= base && address < base + sizeof(gPlayerShots) && (address - base) % sizeof(PlayerShot) == 0)
+        CoopGame_ShotInitialized((address - base) / sizeof(PlayerShot));
 }
 
 void PlayerShot_ExplodeBomb(PlayerShot* shot) {
@@ -131,7 +197,24 @@ void PlayerShot_Impact(PlayerShot* shot) {
     shot->obj.pos.z = gShotHitPosZ; // strange order on the globals
     shot->obj.pos.y = gShotHitPosY;
     shot->obj.pos.x = gShotHitPosX;
+    if (shot->obj.status == SHOT_ACTIVE &&
+        (shot->obj.id != PLAYERSHOT_LOCK_ON || shot->scale <= 1.5f)) Display_LaserImpactLight(shot);
 
+    if(shot->obj.id==PLAYERSHOT_BOMB && shot->unk_60==COOP_LAVA_SHOT_MARKER) {
+        if(shot->unk_58==0) {
+            shot->unk_58=1;shot->timer=24;shot->vel=(Vec3f){0,0,0};
+            Audio_PlayBombExplodeSfx(shot->sourceId,shot->sfxSource);
+        }
+        return;
+    }
+    if(shot->obj.id==PLAYERSHOT_BOMB && (shot->unk_60==COOP_MISSILE_SHOT_MARKER || shot->unk_60==COOP_CANNON_SHOT_MARKER || shot->unk_60==COOP_PLASMA_SHOT_MARKER)) {
+        shot->unk_48=shot->unk_60==COOP_PLASMA_SHOT_MARKER ? 18 : 12;
+        shot->unk_60=0;shot->bombTier=0;PlayerShot_ExplodeBomb(shot);return;
+    }
+    if(shot->obj.id==PLAYERSHOT_BOMB && CoopSecondary_IsMarker(shot->unk_60)) {
+        shot->obj.status=SHOT_HITMARK;shot->unk_60=0;
+        return;
+    }
     if ((shot->obj.id == PLAYERSHOT_BOMB) ||
         ((gCurrentLevel != LEVEL_AQUAS) && (shot->obj.id == PLAYERSHOT_LOCK_ON) && (shot->unk_5C != 0))) {
         if (shot->obj.id == PLAYERSHOT_LOCK_ON) {
@@ -262,7 +345,7 @@ s32 PlayerShot_CheckObjectHitbox(PlayerShot* shot, f32* hitboxData, Object* obj)
         if (count != 0) {
             xySizeMod = 10.0f;
             if ((shot->sourceId < 4) &&
-                ((gLaserStrength[shot->sourceId] != LASERS_SINGLE) || (shot->obj.id == PLAYERSHOT_LOCK_ON))) {
+                (PlayerShot_HasTwinLaser(shot) || (shot->obj.id == PLAYERSHOT_LOCK_ON))) {
                 xySizeMod += 30.0f;
             }
             hitboxData++;
@@ -376,7 +459,7 @@ s32 PlayerShot_CheckEventHitbox(PlayerShot* shot, Actor* actor) {
             if (actor->info.unk_16 == 1) {
                 xySizeMod = fabsf((actor->obj.pos.z + gPathProgress) / 50.0f) + 10.0f;
                 if ((shot->sourceId < 4) &&
-                    ((gLaserStrength[shot->sourceId] != LASERS_SINGLE) || (shot->obj.id == PLAYERSHOT_LOCK_ON))) {
+                    (PlayerShot_HasTwinLaser(shot) || (shot->obj.id == PLAYERSHOT_LOCK_ON))) {
                     xySizeMod += 30.0f;
                 }
             }
@@ -445,7 +528,7 @@ s32 PlayerShot_CheckActorHitbox(PlayerShot* shot, Actor* actor) {
             }
             if (shotx->id == PLAYERSHOT_LOCK_ON) {
                 var_fa1 = 30.0f;
-            } else if (gLaserStrength[shot->sourceId] != LASERS_SINGLE) {
+            } else if (PlayerShot_HasTwinLaser(shot)) {
                 var_fa1 += 30.0f;
             }
             if (fabsf(hitboxData[1] + actor->obj.pos.z - shotx->pos.z) < (hitboxData[2] + var_fa1)) {
@@ -667,7 +750,10 @@ void PlayerShot_ApplyDamageToActor(PlayerShot* shot, Actor* actor, s32 hitIndex)
     actor->dmgPart = hitIndex - 1;
     actor->timer_0C2 = 2;
     actor->damage = 10;
-    if ((shot->sourceId < 4) && (gPlayer[shot->sourceId].form != FORM_LANDMASTER)) {
+    if ((Play_GetPlayerCount() >= 2 && !gVersusMode) && !gVersusMode && shot->sourceId < 4 &&
+        (shot->obj.id == PLAYERSHOT_SINGLE_LASER || shot->obj.id == PLAYERSHOT_TWIN_LASER)) {
+        actor->damage = CoopLaser_Damage(shot->laserTier);
+    } else if ((shot->sourceId < 4) && (gPlayer[shot->sourceId].form != FORM_LANDMASTER)) {
         switch (gLaserStrength[shot->sourceId]) {
             case LASERS_TWIN:
                 actor->damage = 12;
@@ -682,6 +768,10 @@ void PlayerShot_ApplyDamageToActor(PlayerShot* shot, Actor* actor, s32 hitIndex)
             actor->damage = 30;
         }
     }
+    if(shot->obj.id==PLAYERSHOT_BOMB && CoopSecondary_IsMarker(shot->unk_60))
+        actor->damage=shot->unk_60==COOP_RING_SHOT_MARKER ? 8 : shot->unk_60==COOP_ELECTRIC_SHOT_MARKER ? 25 :
+            shot->unk_60==COOP_LAVA_SHOT_MARKER ? (shot->unk_58?12:40) : shot->unk_60==COOP_MISSILE_SHOT_MARKER ? 35 :
+            shot->unk_60==COOP_CANNON_SHOT_MARKER ? 60 : shot->unk_60==COOP_PLASMA_SHOT_MARKER ? 45 : shot->unk_60==COOP_BEAM_SHOT_MARKER ? 50 : 30;
     if (shot->obj.id == PLAYERSHOT_GFOX_LASER) {
         actor->damage = 100;
     } else if (shot->obj.id == PLAYERSHOT_LOCK_ON) {
@@ -734,6 +824,7 @@ void PlayerShot_ApplyDamageToActor(PlayerShot* shot, Actor* actor, s32 hitIndex)
 }
 
 void PlayerShot_CollisionCheck(PlayerShot* shot) {
+    if (CoopNetwork_IsClient()) return;
     s32 i;
     s32 temp_v0;
     s32 spA4;
@@ -834,10 +925,14 @@ void PlayerShot_CollisionCheck(PlayerShot* shot) {
             }
         }
         if (gLevelMode == LEVELMODE_ALL_RANGE) {
-            for (i = 0, player = gPlayer; i < gCamCount; i++, player++) {
+            for (i = 0, player = gPlayer; i < Play_GetPlayerCount(); i++, player++) {
+                // Co-op player weapons must not damage the other human ship.
+                if (((Play_GetPlayerCount() >= 2 && !gVersusMode)) && (shot->sourceId < NPC_SHOT_ID)) {
+                    continue;
+                }
                 test.x = 50.0f;
                 if (gVersusMode && (shot->sourceId < 4) &&
-                    ((gLaserStrength[shot->sourceId] != LASERS_SINGLE) || (shot->obj.id == PLAYERSHOT_LOCK_ON))) {
+                    (PlayerShot_HasTwinLaser(shot) || (shot->obj.id == PLAYERSHOT_LOCK_ON))) {
                     test.x = 100.0f;
                 }
                 if (player->barrelRollAlpha >= 100) {
@@ -1004,7 +1099,9 @@ void PlayerShot_CollisionCheck(PlayerShot* shot) {
                     if (shot->obj.id == PLAYERSHOT_LOCK_SEARCH) {
                         Object_Kill(&shot->obj, shot->sfxSource);
                     } else {
-                        if ((boss->obj.id == OBJ_BOSS_KA_SAUCERER) && (shot->sourceId != TEAM_ID_FOX)) {
+                        // Native ally fire cannot hurt the mothership; both co-op human ships can.
+                        if ((boss->obj.id == OBJ_BOSS_KA_SAUCERER) && (shot->sourceId != TEAM_ID_FOX) &&
+                            !((Play_GetPlayerCount() >= 2 && !gVersusMode) && !gVersusMode && shot->sourceId >= 0 && shot->sourceId < 4)) {
                             break;
                         }
                         boss->dmgType = DMG_BEAM;
@@ -1019,7 +1116,9 @@ void PlayerShot_CollisionCheck(PlayerShot* shot) {
                             }
                         } else {
                             boss->damage = 10;
-                            if (shot->sourceId < 4) {
+                            if ((Play_GetPlayerCount() >= 2 && !gVersusMode) && !gVersusMode && shot->sourceId < 4) {
+                                boss->damage = CoopLaser_Damage(shot->laserTier);
+                            } else if (shot->sourceId < 4) {
                                 switch (gLaserStrength[shot->sourceId]) {
                                     case LASERS_SINGLE:
                                     case LASERS_TWIN:
@@ -1077,6 +1176,10 @@ void PlayerShot_DrawHitmark(PlayerShot* shot) {
         }
         Matrix_SetGfxMtx(&gMasterDisp);
         RCP_SetupDL_40();
+#ifdef STARSHIP_RTX_PREVIEW
+        gDPNoOpTag(gMasterDisp++, GFX_OBSERVER_ENGINE_SOURCE(24800 + shot->index));
+        gDPNoOpTag(gMasterDisp++, GFX_OBSERVER_ENGINE_BEGIN);
+#endif
         switch (shot->unk_60) {
             case 0:
                 gSPDisplayList(gMasterDisp++, D_1026090);
@@ -1091,6 +1194,9 @@ void PlayerShot_DrawHitmark(PlayerShot* shot) {
                 break;
         }
 
+#ifdef STARSHIP_RTX_PREVIEW
+        gDPNoOpTag(gMasterDisp++, GFX_OBSERVER_EMISSION_END);
+#endif
         FrameInterpolation_RecordCloseChild();
     }
 }
@@ -1101,6 +1207,39 @@ void PlayerShot_DrawLaser(PlayerShot* shot) {
     u8 var_a1;
     f32 twinLaserSeparation;
     Gfx* dList;
+    if ((Play_GetPlayerCount() >= 2 && !gVersusMode) && !gVersusMode && shot->sourceId < 4) {
+        uint8_t red, green, blue;
+        CoopLaser_Color(shot->laserTier, &red, &green, &blue);
+        RCP_SetupDL_64();
+        gDPSetPrimColor(gMasterDisp++, 0, 0, red, green, blue, 255);
+        Matrix_Scale(gGfxMatrix, 6.0f, 4.0f, 10.0f, MTXF_APPLY);
+        Matrix_RotateY(gGfxMatrix, M_PI, MTXF_APPLY);
+        if (shot->obj.id == PLAYERSHOT_TWIN_LASER) Matrix_Translate(gGfxMatrix, 6.0f, 0.0f, 0.0f, MTXF_APPLY);
+        Matrix_SetGfxMtx(&gMasterDisp);
+        gSPDisplayList(gMasterDisp++, D_versus_302D120);
+            Matrix_Push(&gGfxMatrix);
+            Matrix_RotateZ(gGfxMatrix, M_PI, MTXF_APPLY);
+            Matrix_SetGfxMtx(&gMasterDisp);
+            gSPDisplayList(gMasterDisp++, D_versus_302D120);
+            Matrix_Pop(&gGfxMatrix);
+        if (shot->obj.id == PLAYERSHOT_TWIN_LASER) {
+            Matrix_Translate(gGfxMatrix, -12.0f, 0.0f, 0.0f, MTXF_APPLY);
+            Matrix_SetGfxMtx(&gMasterDisp);
+            gSPDisplayList(gMasterDisp++, D_versus_302D120);
+            Matrix_Push(&gGfxMatrix);
+            Matrix_RotateZ(gGfxMatrix, M_PI, MTXF_APPLY);
+            Matrix_SetGfxMtx(&gMasterDisp);
+            gSPDisplayList(gMasterDisp++, D_versus_302D120);
+            Matrix_Pop(&gGfxMatrix);
+        }
+        return;
+    }
+    LaserStrength laserStrength = (shot->sourceId < 4) ? gLaserStrength[shot->sourceId] : gLaserStrength[0];
+    if (((Play_GetPlayerCount() >= 2 && !gVersusMode)) && (shot->sourceId < 4) &&
+        (shot->obj.id == PLAYERSHOT_SINGLE_LASER)) {
+        // The guns may still be deploying when this single beam was fired.
+        laserStrength = LASERS_SINGLE;
+    }
 
     dList = D_101AED0;
     if (gCamCount < 4) {
@@ -1113,8 +1252,8 @@ void PlayerShot_DrawLaser(PlayerShot* shot) {
             width = 2.0f;
             length = 10.0f;
         }
-        if ((gLaserStrength[0] > LASERS_SINGLE) && (shot->unk_58 == 0)) {
-            switch (gLaserStrength[0]) {
+        if ((laserStrength > LASERS_SINGLE) && (shot->unk_58 == 0)) {
+            switch (laserStrength) {
                 case LASERS_TWIN:
                     break;
                 case LASERS_HYPER:
@@ -1215,7 +1354,7 @@ void PlayerShot_DrawLaser(PlayerShot* shot) {
         Matrix_Scale(gGfxMatrix, 6.0f, 4.0f, 10.0f, MTXF_APPLY);
         Matrix_RotateY(gGfxMatrix, M_PI, MTXF_APPLY);
         Matrix_SetGfxMtx(&gMasterDisp);
-        if (gLaserStrength[shot->sourceId] != LASERS_SINGLE) {
+        if (PlayerShot_HasTwinLaser(shot)) {
             Matrix_Translate(gGfxMatrix, 6.0f, 0.0f, 0.0f, MTXF_APPLY);
             Matrix_SetGfxMtx(&gMasterDisp);
             gSPDisplayList(gMasterDisp++, D_versus_302D120);
@@ -1232,6 +1371,15 @@ f32 D_800C9BD8[10] = { 100.0f, 100.0f, 0.0f, 0.0f, 0.0f, 50.0f, 0.0f, 40.0f, 30.
 u8 D_800C9C00[4] = { 255, 255, 32, 32 };
 u8 D_800C9C04[4] = { 255, 32, 255, 32 };
 u8 D_800C9C08[4] = { 32, 32, 32, 255 };
+static void PlayerShot_DrawBossBombExplosion(PlayerShot* shot) {
+    // Native boss death explosion sphere (Effect383/D_10182C0), not the orb sprite.
+    // Keep the bomb-owned expansion, fade and tier-dependent blast radius.
+    Effect383 ball = { 0 };
+    ball.scale2 = shot->scale;
+    ball.unk_44 = shot->unk_58;
+    Effect_Effect383_Draw(&ball);
+}
+
 void PlayerShot_DrawShot(PlayerShot* shot) {
     Vec3f sp11C = { 0.0f, 0.0f, 0.0f };
     s32 pad[4];
@@ -1248,13 +1396,19 @@ void PlayerShot_DrawShot(PlayerShot* shot) {
             }
         }
     }
+    if (shot->obj.id == PLAYERSHOT_BOMB && shot->unk_5C != 0) {
+        const float radius = shot->scale * 60.0f;
+        if (sShotViewPos.z < radius && sShotViewPos.z > -10000.0f - radius &&
+            fabsf(sShotViewPos.x) < fabsf(sShotViewPos.z * 1.5f) + 500.0f + radius &&
+            fabsf(sShotViewPos.y) < fabsf(sShotViewPos.z * 0.5f) + 500.0f + radius) isDrawn = true;
+    }
     if (!isDrawn) {
         if ((shot->obj.id != PLAYERSHOT_BOMB) && (shot->timer < 10) && !gVersusMode) {
             Object_Kill(&shot->obj, shot->sfxSource);
         }
     } else {
         FrameInterpolation_RecordOpenChild(shot, 0);
-        
+
         if ((shot->obj.id == PLAYERSHOT_TANK) || (shot->obj.id == PLAYERSHOT_ON_FOOT) ||
             (shot->obj.id == PLAYERSHOT_7)) {
             shot->obj.rot.y = RAD_TO_DEG(-gPlayer[gPlayerNum].camYaw);
@@ -1278,7 +1432,121 @@ void PlayerShot_DrawShot(PlayerShot* shot) {
                 PlayerShot_DrawLaser(shot);
                 break;
             case PLAYERSHOT_BOMB:
+                if(shot->unk_60==COOP_LAVA_SHOT_MARKER) {
+                    RCP_SetupDL(&gMasterDisp,SETUPDL_41);
+                    gDPSetPrimColor(gMasterDisp++,0,0,255,160,48,255);
+                    if(!shot->unk_58) {
+                        Matrix_RotateY(gGfxMatrix,gGameFrameCount*.15f,MTXF_APPLY);
+                        Matrix_Scale(gGfxMatrix,.6f,.6f,.6f,MTXF_APPLY);
+                        Matrix_SetGfxMtx(&gMasterDisp);gSPDisplayList(gMasterDisp++,aSoRock2DL);
+                    } else {
+                        float age=24-shot->timer;
+                        for(int fragment=0;fragment<6;fragment++) {
+                            Matrix_Push(&gGfxMatrix);
+                            float angle=fragment*(2*M_PI/6);
+                            Matrix_Translate(gGfxMatrix,cosf(angle)*age*20,sinf(angle)*age*20-age*age*.35f,-age*15,MTXF_APPLY);
+                            Matrix_RotateY(gGfxMatrix,age*.3f,MTXF_APPLY);
+                            Matrix_Scale(gGfxMatrix,.25f,.25f,.25f,MTXF_APPLY);
+                            Matrix_SetGfxMtx(&gMasterDisp);gSPDisplayList(gMasterDisp++,aSoRock3DL);
+                            Matrix_Pop(&gGfxMatrix);
+                        }
+                        Matrix_Push(&gGfxMatrix);
+                        RCP_SetupDL(&gMasterDisp,SETUPDL_64);
+                        gDPSetPrimColor(gMasterDisp++,0,0,255,128,64,(int)(255*shot->timer/24));
+                        float scale=2+age*.3f;Matrix_Scale(gGfxMatrix,scale,scale,scale,MTXF_APPLY);
+                        Matrix_SetGfxMtx(&gMasterDisp);gSPDisplayList(gMasterDisp++,D_SO_60084C0);
+#ifdef STARSHIP_RTX_PREVIEW
+                        gDPNoOpTag(gMasterDisp++,GFX_OBSERVER_BURST_SOURCE(200+shot->index,64));
+#endif
+                        Matrix_Pop(&gGfxMatrix);
+                    }
+                    break;
+                }
+                if(shot->unk_60==COOP_MISSILE_SHOT_MARKER) {
+                    RCP_SetupDL(&gMasterDisp,SETUPDL_29);
+                    Matrix_RotateY(gGfxMatrix,M_PI,MTXF_APPLY);
+                    Matrix_Scale(gGfxMatrix,.8f,.8f,.8f,MTXF_APPLY);
+                    Matrix_SetGfxMtx(&gMasterDisp);gSPDisplayList(gMasterDisp++,D_1028230);
+#ifdef STARSHIP_RTX_PREVIEW
+                    gDPNoOpTag(gMasterDisp++, GFX_OBSERVER_EMISSION_END);
+                    Matrix_Push(&gGfxMatrix);
+                    Matrix_Translate(gGfxMatrix,0,0,-60,MTXF_APPLY);
+                    Matrix_Scale(gGfxMatrix,1.2f,1.2f,1.2f,MTXF_APPLY);
+                    Matrix_SetGfxMtx(&gMasterDisp);
+                    gDPNoOpTag(gMasterDisp++, GFX_OBSERVER_ENGINE_SOURCE(24000 + shot->index));
+                    gDPNoOpTag(gMasterDisp++, GFX_OBSERVER_ENGINE_BEGIN);
+                    Display_DrawEngineGlow(EG_BLUE);
+                    gDPNoOpTag(gMasterDisp++, GFX_OBSERVER_EMISSION_END);
+                    Matrix_Pop(&gGfxMatrix);
+#endif
+                    break;
+                }
+                if(shot->unk_60==COOP_CANNON_SHOT_MARKER) {
+                    RCP_SetupDL(&gMasterDisp,SETUPDL_70);
+                    gDPSetPrimColor(gMasterDisp++,0,0,255,255,255,255);
+                    Matrix_SetGfxMtx(&gMasterDisp);gSPDisplayList(gMasterDisp++,aZoBallDL);
+                    break;
+                }
+                if(shot->unk_60==COOP_PLASMA_SHOT_MARKER) {
+                    RCP_SetupDL(&gMasterDisp,SETUPDL_49);
+                    gDPSetPrimColor(gMasterDisp++,0,0,255,255,255,255);gDPSetEnvColor(gMasterDisp++,64,96,255,255);
+                    Matrix_Scale(gGfxMatrix,5,5,5,MTXF_APPLY);
+                    Matrix_SetGfxMtx(&gMasterDisp);gSPDisplayList(gMasterDisp++,aOrbDL);
+                    break;
+                }
+                if(shot->unk_60==COOP_BEAM_SHOT_MARKER) {
+                    RCP_SetupDL(&gMasterDisp,SETUPDL_53);
+                    Matrix_Translate(gGfxMatrix,0,0,-100,MTXF_APPLY);
+                    Matrix_Scale(gGfxMatrix,1.5f,1.5f,-9,MTXF_APPLY);
+                    Matrix_SetGfxMtx(&gMasterDisp);gSPClearGeometryMode(gMasterDisp++,G_CULL_BACK);
+                    gSPDisplayList(gMasterDisp++,D_A6_6012550);
+                    break;
+                }
+                if(shot->unk_60==COOP_RING_SHOT_MARKER) {
+                    RCP_SetupDL(&gMasterDisp,SETUPDL_49);
+                    gDPSetPrimColor(gMasterDisp++,0,0,255,255,255,220);
+                    int age=63-shot->timer;
+                    for(int ring=0;ring<10;ring++) {
+                        int ringAge=age-ring*2;if(ringAge<0 || ringAge>45)continue;
+                        Matrix_Push(&gGfxMatrix);
+                        Matrix_Translate(gGfxMatrix,0,0,200.0f*ring,MTXF_APPLY);
+                        float scale=SecondaryRingRadius(ringAge)/20.0f;
+                        Matrix_Scale(gGfxMatrix,scale,scale,scale,MTXF_APPLY);
+                        Matrix_SetGfxMtx(&gMasterDisp);
+                        gSPDisplayList(gMasterDisp++,D_ME_6023810);
+                        Matrix_Pop(&gGfxMatrix);
+                    }
+                    break;
+                }
+                if(shot->unk_60==COOP_ELECTRIC_SHOT_MARKER) {
+                    RCP_SetupDL(&gMasterDisp,SETUPDL_49);
+                    gDPSetPrimColor(gMasterDisp++,0,0,160,255,160,220);
+                    for(int arc=0;arc<2;arc++) {
+                        Matrix_Push(&gGfxMatrix);
+                        Matrix_Translate(gGfxMatrix,0,0,-810,MTXF_APPLY);
+                        Matrix_RotateZ(gGfxMatrix,(arc*90+(gGameFrameCount%2)*180)*M_DTOR,MTXF_APPLY);
+                        Matrix_Scale(gGfxMatrix,2,2,35,MTXF_APPLY);
+                        Matrix_RotateX(gGfxMatrix,-M_PI/2,MTXF_APPLY);
+                        Matrix_SetGfxMtx(&gMasterDisp);
+                        gSPDisplayList(gMasterDisp++,D_102F5E0);
+                        Matrix_Pop(&gGfxMatrix);
+                    }
+                    break;
+                }
+                if(shot->unk_60==COOP_CARRIER_SHOT_MARKER) {
+                    RCP_SetupDL(&gMasterDisp,SETUPDL_49);
+                    gDPSetPrimColor(gMasterDisp++,0,0,255,255,0,255);
+                    gDPSetEnvColor(gMasterDisp++,255,0,0,255);
+                    Matrix_RotateZ(gGfxMatrix,30.0f*M_DTOR,MTXF_APPLY);
+                    Matrix_Scale(gGfxMatrix,3.0f,1.5f,3.0f,MTXF_APPLY);
+                    Matrix_SetGfxMtx(&gMasterDisp);
+                    gSPDisplayList(gMasterDisp++,aOrbDL);
+                    break;
+                }
                 if (shot->unk_5C == 0) {
+                    float modelScale = 1.0f + 0.15f * shot->bombTier;
+                    Matrix_Scale(gGfxMatrix, modelScale, modelScale, modelScale, MTXF_APPLY);
+                    Matrix_SetGfxMtx(&gMasterDisp);
                     RCP_SetupDL(&gMasterDisp, SETUPDL_29);
                     gSPDisplayList(gMasterDisp++, D_10231A0);
                     Matrix_Pop(&gGfxMatrix);
@@ -1311,13 +1579,24 @@ void PlayerShot_DrawShot(PlayerShot* shot) {
                                 break;
                         }
                     } else {
-                        gDPSetEnvColor(gMasterDisp++, 0, 128, 255, 255);
+                        uint8_t red, green, blue; CoopBomb_Color(shot->bombTier, &red, &green, &blue);
+                        gDPSetEnvColor(gMasterDisp++, red, green, blue, 255);
                     }
                     Matrix_SetGfxMtx(&gMasterDisp);
+#ifdef STARSHIP_RTX_PREVIEW
+                    gDPNoOpTag(gMasterDisp++, GFX_OBSERVER_ENGINE_SOURCE(24000 + shot->index));
+                    gDPNoOpTag(gMasterDisp++, GFX_OBSERVER_ENGINE_BEGIN);
+#endif
                     gSPDisplayList(gMasterDisp++, aOrbDL);
+#ifdef STARSHIP_RTX_PREVIEW
+                    gDPNoOpTag(gMasterDisp++, GFX_OBSERVER_EMISSION_END);
+#endif
                 } else {
-
-                    if (CVarGetInteger("gRestoreBetaBombExplosion", 0) != 1) {
+                    if (shot->bombTier >= 3) {
+                        PlayerShot_DrawBossBombExplosion(shot);
+                        break;
+                    }
+                    if (CoopNetwork_GameSetting("gRestoreBetaBombExplosion", 0) != 1) {
                         Matrix_Scale(gGfxMatrix, shot->scale, shot->scale, shot->scale, MTXF_APPLY);
                     } else {
                         Matrix_Scale(gGfxMatrix, shot->scale / 1.5f, shot->scale / 1.5f, shot->scale / 1.5f,
@@ -1344,10 +1623,11 @@ void PlayerShot_DrawShot(PlayerShot* shot) {
                         }
                     } else {
                         RCP_SetupDL_64_2();
-                        gDPSetPrimColor(gMasterDisp++, 0x00, 0x00, 255, 255, 255, shot->unk_58);
+                        uint8_t red, green, blue; CoopBomb_Color(shot->bombTier, &red, &green, &blue);
+                        gDPSetPrimColor(gMasterDisp++, 0x00, 0x00, shot->bombTier ? red : 255, shot->bombTier ? green : 255, shot->bombTier ? blue : 255, shot->unk_58);
                     }
 
-                    if (CVarGetInteger("gRestoreBetaBombExplosion", 0) != 1) {
+                    if (CoopNetwork_GameSetting("gRestoreBetaBombExplosion", 0) != 1) {
                         gSPDisplayList(gMasterDisp++, D_1031EC0);
                     } else {
                         gSPDisplayList(gMasterDisp++, D_102FF90);
@@ -1362,7 +1642,7 @@ void PlayerShot_DrawShot(PlayerShot* shot) {
                     gDPSetEnvColor(gMasterDisp++, D_800C9C00[shot->sourceId], D_800C9C04[shot->sourceId],
                                    D_800C9C08[shot->sourceId], 255);
                     RCP_SetupDL(&gMasterDisp, SETUPDL_49);
-                    if (gLaserStrength[shot->sourceId] != LASERS_SINGLE) {
+                    if (PlayerShot_HasTwinLaser(shot)) {
                         Matrix_RotateZ(gGfxMatrix, gGameFrameCount * 48.0f * M_DTOR, MTXF_APPLY);
                         Matrix_Push(&gGfxMatrix);
                         Matrix_Translate(gGfxMatrix, 0.f, 50.0f, 0.0f, MTXF_APPLY);
@@ -1413,7 +1693,7 @@ void PlayerShot_DrawShot(PlayerShot* shot) {
                 gDPSetPrimColor(gMasterDisp++, 0x00, 0x00, 255, 255, 255, 255);
                 gDPSetEnvColor(gMasterDisp++, D_800C9C00[shot->sourceId], D_800C9C04[shot->sourceId],
                                D_800C9C08[shot->sourceId], 255);
-                if (gLaserStrength[shot->sourceId] != LASERS_SINGLE) {
+                if (PlayerShot_HasTwinLaser(shot)) {
                     Matrix_RotateZ(gGfxMatrix, gGameFrameCount * 48.0f * M_DTOR, MTXF_APPLY);
                     Matrix_Push(&gGfxMatrix);
                     Matrix_Translate(gGfxMatrix, 0.f, 40.0f, 0.0f, MTXF_APPLY);
@@ -1473,7 +1753,13 @@ void PlayerShot_DrawShot(PlayerShot* shot) {
                                 break;
                         }
                     } else {
-                        gDPSetEnvColor(gMasterDisp++, 0, 255, 0, 255);
+                        if ((Play_GetPlayerCount() >= 2 && !gVersusMode) && shot->sourceId >= 0 && shot->sourceId < 4) {
+                            uint8_t red, green, blue;
+                            CoopLaser_Color(shot->laserTier, &red, &green, &blue);
+                            gDPSetEnvColor(gMasterDisp++, red, green, blue, 255);
+                        } else {
+                            gDPSetEnvColor(gMasterDisp++, 0, 255, 0, 255);
+                        }
                     }
                     Matrix_RotateZ(gGfxMatrix, gGameFrameCount * 53.0f * M_DTOR, MTXF_APPLY);
                     Matrix_SetGfxMtx(&gMasterDisp);
@@ -1506,6 +1792,12 @@ void PlayerShot_DrawShot(PlayerShot* shot) {
                     RCP_SetupDL(&gMasterDisp, SETUPDL_49);
                     gDPSetPrimColor(gMasterDisp++, 0x00, 0x00, 255, 255, 0, 255);
                     gDPSetEnvColor(gMasterDisp++, 255, 128, 128, 255);
+                    if ((Play_GetPlayerCount() >= 2 && !gVersusMode) && !gVersusMode && shot->sourceId >= 0 && shot->sourceId < 4) {
+                        uint8_t red, green, blue;
+                        CoopLaser_Color(shot->laserTier, &red, &green, &blue);
+                        gDPSetPrimColor(gMasterDisp++, 0, 0, 255, 255, 255, 255);
+                        gDPSetEnvColor(gMasterDisp++, red, green, blue, 255);
+                    }
                     Matrix_SetGfxMtx(&gMasterDisp);
                     gSPDisplayList(gMasterDisp++, aOrbDL);
                 }
@@ -1523,6 +1815,20 @@ void PlayerShot_DrawShot(PlayerShot* shot) {
 }
 
 void PlayerShot_Draw(PlayerShot* shot) {
+#ifdef STARSHIP_RTX_PREVIEW
+    const bool rtxLaser = shot->obj.status == SHOT_ACTIVE &&
+        (shot->obj.id == PLAYERSHOT_SINGLE_LASER || shot->obj.id == PLAYERSHOT_TWIN_LASER || shot->obj.id == PLAYERSHOT_TANK ||
+         (shot->obj.id == PLAYERSHOT_BOMB && CoopSecondary_IsMarker(shot->unk_60)) ||
+         (shot->obj.id == PLAYERSHOT_LOCK_ON && gCurrentLevel != LEVEL_AQUAS));
+    const bool rtxBomb = shot->obj.status == SHOT_ACTIVE && shot->obj.id == PLAYERSHOT_BOMB && shot->unk_5C != 0;
+    if (rtxLaser) gDPNoOpTag(gMasterDisp++, GFX_OBSERVER_LASER_SOURCE(shot->index));
+    if (rtxBomb) gDPNoOpTag(gMasterDisp++, GFX_OBSERVER_BOMB_SOURCE(shot->index));
+#endif
+
+    bool secondarySprite=shot->obj.status==SHOT_ACTIVE && shot->obj.id==PLAYERSHOT_BOMB && CoopSecondary_IsMarker(shot->unk_60);
+#ifdef STARSHIP_RTX_PREVIEW
+    if(secondarySprite)gDPNoOpTag(gMasterDisp++,GFX_OBSERVER_SPRITE_BEGIN);
+#endif
     switch (shot->obj.status) {
         case SHOT_ACTIVE:
             PlayerShot_DrawShot(shot);
@@ -1531,6 +1837,11 @@ void PlayerShot_Draw(PlayerShot* shot) {
             PlayerShot_DrawHitmark(shot);
             break;
     }
+
+#ifdef STARSHIP_RTX_PREVIEW
+    if(secondarySprite)gDPNoOpTag(gMasterDisp++,GFX_OBSERVER_SPRITE_END);
+    if (rtxLaser || rtxBomb) gDPNoOpTag(gMasterDisp++, GFX_OBSERVER_EMISSION_END);
+#endif
 }
 
 void PlayerShot_UpdateHitmark(PlayerShot* shot) {
@@ -1650,8 +1961,9 @@ void PlayerShot_UpdateBeam(PlayerShot* shot, s32 index) {
             Effect_SpawnTimedSfxAtPos(&shot->obj.pos, NA_SE_EN_REFLECT);
         }
         if ((gCamCount != 4) && (gCurrentLevel != LEVEL_AQUAS)) {
-            if ((shot->sourceId == TEAM_ID_FOX) && (gLaserStrength[0] != LASERS_SINGLE) &&
-                (gPlayer[0].form != FORM_LANDMASTER)) {
+            if ((shot->sourceId < Play_GetPlayerCount()) &&
+                PlayerShot_HasTwinLaser(shot) &&
+                (gPlayer[shot->sourceId].form != FORM_LANDMASTER)) {
                 Matrix_RotateY(gCalcMatrix, shot->obj.rot.y * M_DTOR, MTXF_NEW);
                 Matrix_RotateX(gCalcMatrix, shot->obj.rot.x * M_DTOR, MTXF_APPLY);
                 Matrix_RotateZ(gCalcMatrix, shot->obj.rot.z * M_DTOR, MTXF_APPLY);
@@ -1745,7 +2057,8 @@ bool PlayerShot_FindLockTarget(PlayerShot* shot) {
             actor->lockOnTimers[shot->sourceId] = 20;
             Object_PlayerSfx(gPlayer[shot->sourceId].sfxSource, NA_SE_LOCK_ON, shot->sourceId);
             for (j = 0; j < ARRAY_COUNT(gPlayerShots); j++) {
-                if (gPlayerShots[j].obj.id == PLAYERSHOT_LOCK_SEARCH) {
+                if ((gPlayerShots[j].obj.id == PLAYERSHOT_LOCK_SEARCH) &&
+                    (gPlayerShots[j].sourceId == shot->sourceId)) {
                     Object_Kill(&gPlayerShots[j].obj, gPlayerShots[j].sfxSource);
                 }
             }
@@ -1788,7 +2101,8 @@ void PlayerShot_SearchLockOnTarget(PlayerShot* shot) {
     } else {
         bool rapidFire = CVarGetInteger("gRapidFire", 0) == 1;
         if ((shot->obj.pos.y < gGroundHeight) || PlayerShot_FindLockTarget(shot) ||
-            (!(gControllerHold[gMainController].button & A_BUTTON) ^ rapidFire) || (shot->timer == 0)) {
+            (!(gControllerHold[Play_GetControllerForPlayer(shot->sourceId)].button & A_BUTTON) ^ rapidFire) ||
+            (shot->timer == 0)) {
             Object_Kill(&shot->obj, shot->sfxSource);
         }
     }
@@ -1796,6 +2110,7 @@ void PlayerShot_SearchLockOnTarget(PlayerShot* shot) {
 }
 
 void PlayerShot_CheckBossHitbox(PlayerShot* shot) {
+    if (CoopNetwork_IsClient()) return;
     s32 i;
     s32 j;
     f32* hitboxData;
@@ -1883,6 +2198,7 @@ void PlayerShot_SetBombLight(PlayerShot* shot) {
 }
 
 void PlayerShot_ApplyExplosionDamage(PlayerShot* shot, s32 damage) {
+    if (CoopNetwork_IsClient()) return;
     s32 i;
     f32 dx;
     f32 dy;
@@ -2065,16 +2381,10 @@ void PlayerShot_UpdateBomb(PlayerShot* shot) {
             }
 
             if (shot->timer < 25) {
-                if (gVersusMode) {
-                    if (gControllerPress[shot->sourceId].button & gBombButton[shot->sourceId]) {
-                        PlayerShot_ExplodeBomb(shot);
-                        break;
-                    }
-                } else {
-                    if (gControllerPress[gMainController].button & gBombButton[shot->sourceId]) {
-                        PlayerShot_ExplodeBomb(shot);
-                        break;
-                    }
+                if (gControllerPress[Play_GetControllerForPlayer(shot->sourceId)].button &
+                    gBombButton[shot->sourceId]) {
+                    PlayerShot_ExplodeBomb(shot);
+                    break;
                 }
             }
 
@@ -2088,7 +2398,7 @@ void PlayerShot_UpdateBomb(PlayerShot* shot) {
         case 1:
             gGroundClipMode = 2;
             shot->obj.rot.y += 1.0f;
-            Math_SmoothStepToF(&shot->scale, shot->unk_48, 0.05f, 1.5f, 0.001f);
+            Math_SmoothStepToF(&shot->scale, shot->unk_48, 0.05f, 1.5f * CoopBomb_RadiusScale(shot->bombTier), 0.001f);
 
             if ((shot->timer > 0) && (shot->timer < 30)) {
                 if (!gVersusMode &&
@@ -2233,6 +2543,90 @@ void PlayerShot_UpdateLockOnShot(PlayerShot* shot) {
     }
 }
 
+static void PlayerShot_UpdateMeteoSecondary(PlayerShot* shot) {
+    if(shot->timer==0 || shot->sourceId<0 || shot->sourceId>=4) {Object_Kill(&shot->obj,shot->sfxSource);return;}
+    bool electric=shot->unk_60==COOP_ELECTRIC_SHOT_MARKER || shot->unk_60==COOP_BEAM_SHOT_MARKER;
+    bool lava=shot->unk_60==COOP_LAVA_SHOT_MARKER;
+    if(electric) {
+        Player* player=&gPlayer[shot->sourceId];
+        shot->obj.pos=(Vec3f){player->pos.x,player->pos.y,player->trueZpos};
+        shot->obj.rot.x=player->xRot_120+player->rot.x+player->aerobaticPitch;
+        shot->obj.rot.y=player->rot.y+player->yRot_114;
+    }
+    if(CoopNetwork_IsClient())return;
+    Matrix_RotateY(gCalcMatrix,shot->obj.rot.y*M_DTOR,MTXF_NEW);
+    Matrix_RotateX(gCalcMatrix,shot->obj.rot.x*M_DTOR,MTXF_APPLY);
+    Vec3f axisX={1,0,0},axisY={0,1,0},axisZ={0,0,1},right,up,back;
+    Matrix_MultVec3fNoTranslate(gCalcMatrix,&axisX,&right);
+    Matrix_MultVec3fNoTranslate(gCalcMatrix,&axisY,&up);
+    Matrix_MultVec3fNoTranslate(gCalcMatrix,&axisZ,&back);
+    int age=63-shot->timer;
+    for(int ring=0;ring<(electric?1:lava?6:10);ring++) {
+        int ringAge=age-ring*2;if(!electric && !lava && (ringAge<0 || ringAge>45))continue;
+        float radius=SecondaryRingRadius(ringAge);
+        for(int actorIndex=0;actorIndex<ARRAY_COUNT(gActors);actorIndex++) {
+            Actor* actor=&gActors[actorIndex];
+            if(actor->obj.status!=OBJ_ACTIVE || !actor->info.hitbox || (actor->obj.id!=OBJ_ACTOR_EVENT && !actor->info.unk_16) || actor->timer_0C2 || sSecondaryActorHits[shot->index][ring][actorIndex])continue;
+            if(actor->obj.id==OBJ_ACTOR_TEAM_BOSS || (actor->obj.id==OBJ_ACTOR_ALLRANGE && actor->aiType<AI360_ENEMY))continue;
+            for(int sample=0;sample<24;sample++) {
+                PlayerShot probe=*shot;
+                float x=electric?0:cosf(sample*(2*M_PI/24))*radius;
+                float y=electric?0:sinf(sample*(2*M_PI/24))*radius;
+                float z=electric?-120.0f-sample*60.0f:ring*200.0f;
+                probe.obj.pos.x+=right.x*x+up.x*y+back.x*z;
+                probe.obj.pos.y+=right.y*x+up.y*y+back.y*z;
+                probe.obj.pos.z+=right.z*x+up.z*y+back.z*z;
+                int hit=actor->obj.id==OBJ_ACTOR_EVENT?PlayerShot_CheckEventHitbox(&probe,actor):PlayerShot_CheckActorHitbox(&probe,actor);
+                if(hit) {
+                    sSecondaryActorHits[shot->index][ring][actorIndex]=1;
+                    gShotHitPosX=probe.obj.pos.x;gShotHitPosY=probe.obj.pos.y;gShotHitPosZ=probe.obj.pos.z;
+                    PlayerShot_ApplyDamageToActor(&probe,actor,hit);
+                    break;
+                }
+            }
+        }
+    }
+}
+
+static void PlayerShot_UpdateExperimentalSecondary(PlayerShot* shot) {
+    if(shot->unk_60==COOP_LAVA_SHOT_MARKER && shot->unk_58==1) {
+        PlayerShot_UpdateMeteoSecondary(shot);return;
+    }
+    if(shot->timer==0) {
+        if(!CoopNetwork_IsClient())PlayerShot_Impact(shot);
+        else Object_Kill(&shot->obj,shot->sfxSource);
+        return;
+    }
+    if(shot->unk_60==COOP_MISSILE_SHOT_MARKER) {
+        if(!shot->unk_58) {
+            float nearest=6000;int target=-1;
+            for(int i=0;i<ARRAY_COUNT(gActors);i++) {
+                Actor* actor=&gActors[i];if(actor->obj.status!=OBJ_ACTIVE || !actor->info.hitbox || actor->info.hitbox[0]<=0 || actor->obj.id==OBJ_ACTOR_TEAM_BOSS || (actor->obj.id==OBJ_ACTOR_ALLRANGE && actor->aiType<AI360_ENEMY))continue;
+                Vec3f delta={actor->obj.pos.x-shot->obj.pos.x,actor->obj.pos.y-shot->obj.pos.y,actor->obj.pos.z-shot->obj.pos.z};
+                float distance=VEC3F_MAG(&delta);float facing=delta.x*shot->vel.x+delta.y*shot->vel.y+delta.z*shot->vel.z;
+                if(facing>0 && distance<nearest){nearest=distance;target=i;}
+            }
+            if(target>=0){shot->unk_58=target+1;shot->unk_4C=gActors[target].obj.id;}
+        }
+        int target=shot->unk_58-1;
+        if(target>=0 && target<ARRAY_COUNT(gActors) && gActors[target].obj.status==OBJ_ACTIVE && gActors[target].obj.id==(int)shot->unk_4C) {
+            Vec3f d={gActors[target].obj.pos.x-shot->obj.pos.x,gActors[target].obj.pos.y-shot->obj.pos.y,gActors[target].obj.pos.z-shot->obj.pos.z};
+            float length=VEC3F_MAG(&d);
+            if(length>1){shot->vel.x+=(d.x/length*120-shot->vel.x)*.15f;shot->vel.y+=(d.y/length*120-shot->vel.y)*.15f;shot->vel.z+=(d.z/length*120-shot->vel.z)*.15f;}
+            shot->obj.rot.y=RAD_TO_DEG(atan2f(-shot->vel.x,-shot->vel.z));
+            shot->obj.rot.x=RAD_TO_DEG(atan2f(shot->vel.y,sqrtf(SQ(shot->vel.x)+SQ(shot->vel.z))));
+        }
+    }
+    if(shot->unk_60==COOP_CANNON_SHOT_MARKER) {
+        shot->vel.y-=1.5f;
+        if(shot->obj.pos.y<gGroundHeight+35 && shot->unk_58<2) {
+            shot->obj.pos.y=gGroundHeight+35;shot->vel.y=fabsf(shot->vel.y)*.65f+15;shot->unk_58++;
+        }
+    }
+    if(shot->obj.pos.y<gGroundHeight && !CoopNetwork_IsClient()){PlayerShot_Impact(shot);return;}
+    PlayerShot_CollisionCheck(shot);
+}
+
 void PlayerShot_UpdateShot(PlayerShot* shot, s32 index) {
     s32 teamId;
     s32 bonus;
@@ -2241,6 +2635,17 @@ void PlayerShot_UpdateShot(PlayerShot* shot, s32 index) {
     shot->obj.pos.y += shot->vel.y;
     shot->obj.pos.z += shot->vel.z;
 
+    if(shot->obj.id==PLAYERSHOT_BOMB && (shot->unk_60==COOP_RING_SHOT_MARKER || shot->unk_60==COOP_ELECTRIC_SHOT_MARKER || shot->unk_60==COOP_BEAM_SHOT_MARKER)) {
+        PlayerShot_UpdateMeteoSecondary(shot);return;
+    }
+    if(shot->obj.id==PLAYERSHOT_BOMB && shot->unk_60>=COOP_LAVA_SHOT_MARKER && shot->unk_60<=COOP_PLASMA_SHOT_MARKER) {
+        PlayerShot_UpdateExperimentalSecondary(shot);return;
+    }
+    if(shot->obj.id==PLAYERSHOT_BOMB && shot->unk_60==COOP_CARRIER_SHOT_MARKER) {
+        if(shot->timer==0 || shot->obj.pos.y<gGroundHeight) {Object_Kill(&shot->obj,shot->sfxSource);return;}
+        PlayerShot_CollisionCheck(shot);
+        return;
+    }
     switch (shot->obj.id) {
         case PLAYERSHOT_SINGLE_LASER:
             PlayerShot_UpdateBeam(shot, index);
@@ -2358,6 +2763,7 @@ void PlayerShot_UpdateAll(void) {
     for (i = 0; i < ARRAY_COUNT(gPlayerShots); i++) {
         gPlayerShots[i].index = i;
         PlayerShot_Update(&gPlayerShots[i]);
+        PlayerShot_UpdateSecondarySound(i);
     }
 }
 

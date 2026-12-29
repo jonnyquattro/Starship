@@ -1,3 +1,4 @@
+#include "port/network/CoopNetwork.h"
 #include "prevent_bss_reordering.h"
 #include "global.h"
 #include "sf64dma.h"
@@ -89,6 +90,7 @@ void Game_SetGameState(void) {
     if (gNextGameState == GSTATE_NONE) {
         return;
     }
+    CoopNetwork_RecordGameTransition(gGameState, gNextGameState);
 
     switch (gNextGameState) {
         case GSTATE_PLAY:
@@ -204,7 +206,20 @@ void Game_InitFullViewport(void) {
 }
 
 void Game_InitViewport(Gfx** dList, u8 camCount, u8 camIndex) {
+    // Online players each render one full-screen view, regardless of the simulation player count.
+    if (CoopNetwork_IsPlaying()) { camCount = 1; camIndex = 0; }
     switch (camCount) {
+        case 2:
+            // Full-width views: player 1 above, player 2 below.
+            gViewport->vp.vscale[0] = gViewport->vp.vtrans[0] = SCREEN_WIDTH * 2;
+            gViewport->vp.vscale[1] = SCREEN_HEIGHT;
+            gViewport->vp.vtrans[1] = SCREEN_HEIGHT * (camIndex * 2 + 1);
+            gViewport->vp.vscale[2] = gViewport->vp.vtrans[2] = G_MAXZ / 2;
+            gViewport->vp.vscale[3] = gViewport->vp.vtrans[3] = 0;
+            gDPSetScissor((*dList)++, G_SC_NON_INTERLACE, SCREEN_MARGIN,
+                          camIndex * SCREEN_HEIGHT / 2 + SCREEN_MARGIN,
+                          SCREEN_WIDTH - SCREEN_MARGIN, (camIndex + 1) * SCREEN_HEIGHT / 2 - SCREEN_MARGIN);
+            break;
         case 4:
             switch (camIndex) {
                 case 0:
@@ -263,13 +278,20 @@ void Game_InitViewport(Gfx** dList, u8 camCount, u8 camIndex) {
         case 1:
         default:
             Game_InitFullViewport();
+            gDPSetScissor((*dList)++, G_SC_NON_INTERLACE, SCREEN_MARGIN, SCREEN_MARGIN,
+                          SCREEN_WIDTH - SCREEN_MARGIN, SCREEN_HEIGHT - SCREEN_MARGIN);
             break;
     }
     gSPViewport((*dList)++, gViewport++);
 }
 
 void Game_Draw(s32 playerNum) {
-    FrameInterpolation_StartRecord();
+#ifdef STARSHIP_RTX_PREVIEW
+    // Preserve native menu/map draw order, shading and transparency as a UI pass.
+    const bool rtxNativeUI = gDrawMode == DRAW_TITLE || gDrawMode == DRAW_OPTION ||
+        gDrawMode == DRAW_MAP || gDrawMode == DRAW_UNK_MAP || gDrawMode == DRAW_UNK_7;
+    if (rtxNativeUI) gDPNoOpTag(gMasterDisp++, GFX_OBSERVER_OVERLAY_BEGIN);
+#endif
     switch (gDrawMode) {
         case DRAW_NONE:
             break;
@@ -306,7 +328,9 @@ void Game_Draw(s32 playerNum) {
             Ending_Draw();
             break;
     }
-    FrameInterpolation_StopRecord();
+#ifdef STARSHIP_RTX_PREVIEW
+    if (rtxNativeUI) gDPNoOpTag(gMasterDisp++, GFX_OBSERVER_OVERLAY_END);
+#endif
 }
 
 void Game_SetScene(void) {
@@ -516,11 +540,28 @@ void Game_Update(void) {
                 break;
         }
 
+        // Simulation may just have spawned the companion or entered a cutscene.
+        // Set the current layout after the update, without changing campaign player semantics.
+        if ((Play_GetPlayerCount() >= 2 && !gVersusMode)) {
+            Lib_InitPerspective(&gMasterDisp);
+            Game_InitViewport(&gMasterDisp, Play_GetCameraCount(), 0);
+        }
+        // Record all camera views together for this simulation frame.
+        FrameInterpolation_StartRecord();
+        if(CoopNetwork_IsPlaying()) {
+            Game_InitViewport(&gMasterDisp,1,0);
+            Game_Draw(CoopNetwork_LocalView());
+        } else {
+        Gfx* coopViewStart = gMasterDisp;
         Game_Draw(0);
+        if (CoopNetwork_IsPlaying() && (CoopNetwork_LocalView() == 1)) gMasterDisp = coopViewStart;
 
-        if (gCamCount == 2) {
-            Game_InitViewport(&gMasterDisp, gCamCount, 1);
+        if (Play_GetCameraCount() == 2) {
+            coopViewStart = gMasterDisp;
+            Game_InitViewport(&gMasterDisp, 2, 1);
             Game_Draw(1);
+            if (CoopNetwork_IsPlaying() && (CoopNetwork_LocalView() == 0)) gMasterDisp = coopViewStart;
+            Game_InitViewport(&gMasterDisp, 1, 0);
             gDPPipeSync(gMasterDisp++);
             gDPSetScissor(gMasterDisp++, G_SC_NON_INTERLACE, SCREEN_MARGIN, SCREEN_MARGIN, SCREEN_WIDTH - SCREEN_MARGIN,
                           SCREEN_HEIGHT - SCREEN_MARGIN);
@@ -558,17 +599,62 @@ void Game_Update(void) {
             HUD_8008CB8C();
         }
 
+        }
+
+        FrameInterpolation_StopRecord();
+
+#ifdef STARSHIP_RTX_PREVIEW
+        // Capture the complete screen-space pass, including status banners,
+        // boss health, edge arrows, countdowns and the final screen fade.
+        gDPNoOpTag(gMasterDisp++, GFX_OBSERVER_OVERLAY_BEGIN);
+#endif
         partialFill = false;
 
-        if (gCamCount == 1) {
+        if (((Play_GetPlayerCount() >= 2 && !gVersusMode)) && Play_IsPlayerFlying(0)) {
+            s32 cameraCount = Play_GetCameraCount();
+            for (i = 0; i < cameraCount; i++) {
+                if (CoopNetwork_IsPlaying() && (i != CoopNetwork_LocalView())) continue;
+                Graphics_FillRectangle(&gMasterDisp, OTRGetRectDimensionFromLeftEdge(0),
+                                       CoopNetwork_IsPlaying() ? 0 : i * SCREEN_HEIGHT / cameraCount,
+                                       OTRGetRectDimensionFromRightEdge(SCREEN_WIDTH - 1),
+                                       CoopNetwork_IsPlaying() ? SCREEN_HEIGHT - 1 : (i + 1) * SCREEN_HEIGHT / cameraCount - 1,
+                                       gPlayerGlareReds[i],
+                                       gPlayerGlareGreens[i], gPlayerGlareBlues[i], gPlayerGlareAlphas[i]);
+            }
+            gPlayerNum = 0;
+            if (gShowHud) {
+                HUD_Coop();
+            }
+            #ifdef STARSHIP_RTX_PREVIEW
+    gDPNoOpTag(gMasterDisp++, GFX_OBSERVER_OVERLAY_BEGIN);
+#endif
+    Radio_Draw();
+#ifdef STARSHIP_RTX_PREVIEW
+    gDPNoOpTag(gMasterDisp++, GFX_OBSERVER_OVERLAY_END);
+#endif
+            HUD_DrawBossHealth();
+        } else if (gCamCount == 1) {
+            gPlayerNum = 0;
             Graphics_FillRectangle(&gMasterDisp, OTRGetRectDimensionFromLeftEdge(0), 0,
                                    OTRGetRectDimensionFromRightEdge(SCREEN_WIDTH - 1), SCREEN_HEIGHT - 1,
                                    gPlayerGlareReds[0], gPlayerGlareGreens[0], gPlayerGlareBlues[0],
                                    gPlayerGlareAlphas[0]);
             if ((gDrawMode == DRAW_PLAY) || (gDrawMode == DRAW_ENDING)) {
-                Radio_Draw();
+                #ifdef STARSHIP_RTX_PREVIEW
+    gDPNoOpTag(gMasterDisp++, GFX_OBSERVER_OVERLAY_BEGIN);
+#endif
+    Radio_Draw();
+#ifdef STARSHIP_RTX_PREVIEW
+    gDPNoOpTag(gMasterDisp++, GFX_OBSERVER_OVERLAY_END);
+#endif
                 if (gShowHud) {
-                    HUD_Draw();
+                    #ifdef STARSHIP_RTX_PREVIEW
+    gDPNoOpTag(gMasterDisp++, GFX_OBSERVER_OVERLAY_BEGIN);
+#endif
+    HUD_Draw();
+#ifdef STARSHIP_RTX_PREVIEW
+    gDPNoOpTag(gMasterDisp++, GFX_OBSERVER_OVERLAY_END);
+#endif
                     CALL_CANCELLABLE_EVENT(DrawEdgeArrowsHUDEvent) {
                         HUD_EdgeArrows_Update();
                     }
@@ -604,10 +690,19 @@ void Game_Update(void) {
         Wipe_Draw(WIPE_CIRCULAR, gCircleWipeFrame);
 
         if (!partialFill) {
+#ifdef STARSHIP_RTX_PREVIEW
+            gDPNoOpTag(gMasterDisp++, GFX_OBSERVER_OVERLAY_BEGIN);
+#endif
             Graphics_FillRectangle(&gMasterDisp, OTRGetRectDimensionFromLeftEdge(0), 0,
                                    OTRGetRectDimensionFromRightEdge(SCREEN_WIDTH), SCREEN_HEIGHT, gFillScreenRed,
                                    gFillScreenGreen, gFillScreenBlue, gFillScreenAlpha);
+#ifdef STARSHIP_RTX_PREVIEW
+            gDPNoOpTag(gMasterDisp++, GFX_OBSERVER_OVERLAY_END);
+#endif
         }
+#ifdef STARSHIP_RTX_PREVIEW
+        gDPNoOpTag(gMasterDisp++, GFX_OBSERVER_OVERLAY_END);
+#endif
         Audio_dummy_80016A50();
 
         // @port: @event: Call GamePostUpdateEvent

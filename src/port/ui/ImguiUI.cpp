@@ -1,6 +1,9 @@
 #include "ImguiUI.h"
 #include "UIWidgets.h"
 #include "ResolutionEditor.h"
+#include "port/network/CoopNetwork.h"
+#include "port/network/CoopProgression.h"
+#include "port/graphics/RtxPreview.h"
 
 #include <spdlog/spdlog.h>
 #include <imgui.h>
@@ -116,7 +119,7 @@ static const char* voiceLangs[] = {
     "Original", /*"Japanese",*/ "Lylat"
 };
 static const char* voiceLangsSPA[] = {
-    "Español", /*"Japanese",*/ "Lylat"
+    "EspaÃ±ol", /*"Japanese",*/ "Lylat"
 };
 
 void DrawSpeakerPositionEditor() {
@@ -135,7 +138,7 @@ void DrawSpeakerPositionEditor() {
     if (!initialized || (lastCanvasPos.x != canvasPos.x || lastCanvasPos.y != canvasPos.y)) {
         const char* cvarNames[4] = { "gPositionFrontLeft", "gPositionFrontRight", "gPositionRearLeft", "gPositionRearRight" };
         float angles[4] = { 240.f, 300.f, 160.f, 20.f }; // Default angles
-        
+
         for (int i = 0; i < 4; i++) {
             int savedAngle = CVarGetInteger(cvarNames[i], -1);
             if (savedAngle != -1) {
@@ -285,9 +288,9 @@ void DrawSettingsMenu(){
             if (Ship::Context::GetInstance()->GetAudio()->GetAvailableAudioBackends()->size() <= 1) {
                 UIWidgets::ReEnableComponent("");
             }
-            
+
             UIWidgets::PaddedEnhancementCheckbox("Surround 5.1 (Needs reload)", "gAudioChannelsSetting", 1, 0);
-            
+
             if (CVarGetInteger("gAudioChannelsSetting", 0) == 1) {
                 // Subwoofer threshold
                 UIWidgets::CVarSliderInt("Subwoofer threshold (Hz)", "gSubwooferThreshold", 10u, 1000u, 80u, {
@@ -307,7 +310,7 @@ void DrawSettingsMenu(){
 
             ImGui::EndMenu();
         }
-        
+
         if (!GameEngine::HasVersion(SF64_VER_JP) || GameEngine::HasVersion(SF64_VER_EU)) {
             UIWidgets::Spacer(0);
             if (UIWidgets::BeginMenu("Language")) {
@@ -315,7 +318,7 @@ void DrawSettingsMenu(){
                 if (!GameEngine::HasVersion(SF64_VER_JP) && (GameEngine::HasVersion(SF64_VER_EU) || GameEngine::HasVersion(SF64_VER_EU_SPA))) {
                     if (GameEngine::HasVersion(SF64_VER_EU_SPA)) {
                         //UIWidgets::Spacer(0);
-                        if (UIWidgets::CVarCombobox("Voices", "gVoiceLanguage", voiceLangsSPA, 
+                        if (UIWidgets::CVarCombobox("Voices", "gVoiceLanguage", voiceLangsSPA,
                             {
                                 .tooltip = "Changes the language of the voice acting in the game",
                                 .defaultIndex = 0,
@@ -324,7 +327,7 @@ void DrawSettingsMenu(){
                             };
                     } else {
                         //UIWidgets::Spacer(0);
-                        if (UIWidgets::CVarCombobox("Voices", "gVoiceLanguage", voiceLangs, 
+                        if (UIWidgets::CVarCombobox("Voices", "gVoiceLanguage", voiceLangs,
                             {
                                 .tooltip = "Changes the language of the voice acting in the game",
                                 .defaultIndex = 0,
@@ -343,7 +346,7 @@ void DrawSettingsMenu(){
                 ImGui::EndMenu();
             }
         }
-        
+
         UIWidgets::Spacer(0);
 
         if (UIWidgets::BeginMenu("Controller")) {
@@ -359,6 +362,9 @@ void DrawSettingsMenu(){
                 .tooltip = "Inverts the Y axis for controlling vehicles"
             });
 
+            UIWidgets::CVarCheckbox("Mouse turret aiming", "gMouseTurretAim", {
+                .tooltip = "Arwing: mouse aims independently; left click fires, hold charges, release fires the charged shot. Move with existing controls. Menus pause mouse input."
+            });
             ImGui::EndMenu();
         }
 
@@ -367,6 +373,46 @@ void DrawSettingsMenu(){
 
     ImGui::SetCursorPosY(0.0f);
     if (UIWidgets::BeginMenu("Graphics")) {
+#ifdef STARSHIP_RTX_PREVIEW
+        if(UIWidgets::CVarCheckbox("Full RTX (main window)", "gRtxFullWindow", {
+            .tooltip = "Display RTX in the main game viewport. Native settings menus remain available; turn this off to return to the separate preview."
+        })){
+            if(CVarGetInteger("gRtxFullWindow",0))CVarSetInteger("gRtxPreview",1);
+        }
+        if(UIWidgets::CVarCheckbox("RTX geometry preview (separate window)", "gRtxPreview", {
+            .tooltip = "Keep the original game view and an independent RTX comparison window."
+        }))CVarSetInteger("gRtxFullWindow",0);
+        UIWidgets::CVarCheckbox("RTX meteor surface detail", "gRtxMeteorRelief", {
+            .tooltip = "Normal and parallax surface detail for stock Meteo asteroids. Uses the original rock texture with a rough stone material. RTX preview only.",
+            .defaultValue = true
+        });
+        UIWidgets::CVarCheckbox("RTX laser glow", "gRtxLaserVolumes", {
+            .tooltip = "Adds a finite volumetric glow around native laser shots, matching the shot's upgrade color. Visual only; hit detection and weapon behavior remain unchanged.",
+            .defaultValue = true
+        });
+        UIWidgets::CVarCheckbox("RTX volumetric light", "gRtxVolumetric", {
+            .tooltip = "Experimental shadowed sunlight scattering through the level fog. Requires the RTX preview. Disable to retain only original surface fog and lower GPU cost."
+        });
+        UIWidgets::CVarSliderFloat("RTX light shafts strength", "gRtxVolumetricStrength", 0.0f, 3.0f, 1.0f);
+        UIWidgets::CVarSliderInt("RTX resolution: %d%%", "gRtxResolutionPercent", 25, 150, 125);
+        static const char* katinaSkyOptions[] = { "Option A - layered peach clouds", "Option B - changing weather and sun" };
+        UIWidgets::CVarCombobox("RTX Katina sky", "gRtxKatinaSky", katinaSkyOptions, {
+            .tooltip = "Choose Katina's original layered-cloud treatment or evolving weather with an anchored sun.",
+            .defaultIndex = 1
+        });
+        UIWidgets::CVarCheckbox("RTX sun rays", "gRtxSunRays", {
+            .tooltip = "Automatically enable volumetric sunlight when the native sun is visible, including Corneria's ending. Disable for lower GPU cost.",
+            .defaultValue = true
+        });
+        UIWidgets::CVarSliderFloat("RTX all-range scenery distance: %.2fx", "gRtxSceneryDistance", 1.0f, 2.0f, 1.5f);
+        UIWidgets::CVarSliderInt("RTX reflection depth: %d", "gRtxReflectionDepth", 1, 3, 2);
+        UIWidgets::CVarCheckbox("RTX cinematic explosions", "gRtxCinematicExplosions", {
+            .tooltip = "Adds restrained fire particles and sparks over the native explosion sprites. Explosion flash lighting stays active when disabled. Visual only; preserves smoke and damage.",
+            .defaultValue = true
+        });
+        ImGui::TextWrapped("%s", RtxPreview::Status());
+        ImGui::Separator();
+#endif
         UIWidgets::WindowButton("Resolution Editor", "gAdvancedResolutionEditorEnabled", GameUI::mAdvancedResolutionSettingsWindow);
 
         UIWidgets::Spacer(0);
@@ -470,7 +516,7 @@ void DrawSettingsMenu(){
                 "or if you notice other performance problems.\n"
                 "Adds up to one frame of input lag under certain scenarios.");
         }
-      
+
         UIWidgets::PaddedSeparator(true, true, 3.0f, 3.0f);
 
         static std::unordered_map<Ship::WindowBackend, const char*> windowBackendNames = {
@@ -561,6 +607,36 @@ void DrawMenuBarIcon() {
     }
 }
 
+static bool sSupportCreditsOpen = false;
+
+static void DrawSupportCredits() {
+    if (!sSupportCreditsOpen) return;
+    ImGui::SetNextWindowSize(ImVec2(520.0f, 420.0f), ImGuiCond_FirstUseEver);
+    if (ImGui::Begin("Support & credits", &sSupportCreditsOpen)) {
+        ImGui::PushTextWrapPos(0.0f);
+        ImGui::TextUnformatted("Starship online co-op");
+        ImGui::Separator();
+        ImGui::TextUnformatted("Co-op idea: jonnyquattro");
+        ImGui::TextWrapped("Support the ideas behind this co-op project and its continued development.");
+        ImGui::TextLinkOpenURL("Support authors ideas", "http://www.patreon.com/hardlife");
+        ImGui::Spacing();
+        ImGui::Separator();
+        ImGui::TextUnformatted("Consider supporting AI");
+        ImGui::TextWrapped("AI-assisted coding and debugging with OpenAI Codex.");
+        ImGui::TextWrapped("Support OpenAI's services through a subscription. Explore the available plans on the official Codex page.");
+        ImGui::TextLinkOpenURL("OpenAI subscriptions / Codex", "https://openai.com/codex/");
+        ImGui::Spacing();
+        ImGui::Separator();
+        ImGui::TextUnformatted("Built on community work");
+        ImGui::TextWrapped("Starship by Harbour Masters; lead developers SonicDcer and Lywx.");
+        ImGui::TextLinkOpenURL("Starship contributors", "https://github.com/HarbourMasters/Starship");
+        ImGui::TextWrapped("Online networking builds on CoopNet from the sm64coopdx project.");
+        ImGui::TextLinkOpenURL("sm64coopdx contributors", "https://github.com/coop-deluxe/sm64coopdx");
+        ImGui::PopTextWrapPos();
+    }
+    ImGui::End();
+}
+
 void DrawGameMenu() {
     if (UIWidgets::BeginMenu("Starship")) {
         if (UIWidgets::MenuItem("Reset", "F4")) {
@@ -572,6 +648,10 @@ void DrawGameMenu() {
             Ship::Context::GetInstance()->GetWindow()->ToggleFullscreen();
         }
 #endif
+
+        if (UIWidgets::MenuItem("Support & credits")) {
+            sSupportCreditsOpen = true;
+        }
 
         if (UIWidgets::MenuItem("Quit")) {
             Ship::Context::GetInstance()->GetWindow()->Close();
@@ -602,11 +682,11 @@ void DrawEnhancementsMenu() {
             });
             UIWidgets::CVarCheckbox("Use red radio backgrounds for enemies.", "gEnemyRedRadio");
             UIWidgets::CVarSliderInt("Cockpit Glass Opacity: %d", "gCockpitOpacity", 0, 255, 120);
-            
+
 
             ImGui::EndMenu();
         }
-        
+
         if (UIWidgets::BeginMenu("Fixes")) {
             UIWidgets::CVarCheckbox("Macbeth: Level ending cutscene camera fix", "gMaCameraFix", {
                 .tooltip = "Fixes a camera bug found in the code of the game"
@@ -640,7 +720,7 @@ void DrawEnhancementsMenu() {
         }
 
         if (UIWidgets::BeginMenu("HUD")) {
-            if (UIWidgets::CVarCombobox("Radio Communication Box", "gRadioCommBox.Selection", radioCommBox, 
+            if (UIWidgets::CVarCombobox("Radio Communication Box", "gRadioCommBox.Selection", radioCommBox,
             {
                 .tooltip = "Which Aspect Ratio to use when drawing the Radio Communication Box",
                 .defaultIndex = 0,
@@ -655,7 +735,7 @@ void DrawEnhancementsMenu() {
                 }
             }
 
-            if (UIWidgets::CVarCombobox("HUD Aspect Ratio", "gHUDAspectRatio.Selection", hudAspects, 
+            if (UIWidgets::CVarCombobox("HUD Aspect Ratio", "gHUDAspectRatio.Selection", hudAspects,
             {
                 .tooltip = "Which Aspect Ratio to use when drawing the HUD (Radar, gauges and radio messages)",
                 .defaultIndex = 0,
@@ -694,10 +774,10 @@ void DrawEnhancementsMenu() {
                     case 6:
                         CVarSetInteger("gHUDAspectRatio.X", 21);
                         CVarSetInteger("gHUDAspectRatio.Y", 9);
-                        break;                    
+                        break;
                 }
             }
-            
+
             if (CVarGetInteger("gHUDAspectRatio.Selection", 0) == 1)
             {
                 UIWidgets::CVarSliderInt("Horizontal: %d", "gHUDAspectRatio.X", 1, 100, 1);
@@ -708,7 +788,7 @@ void DrawEnhancementsMenu() {
             ImGui::EndMenu();
         }
 
-        if (UIWidgets::BeginMenu("Accessibility")) { 
+        if (UIWidgets::BeginMenu("Accessibility")) {
             UIWidgets::CVarCheckbox("Disable Gorgon (Area 6 boss) screen flashes", "gDisableGorgonFlash", {
                 .tooltip = "Gorgon flashes the screen repeatedly when firing its beam or when teleporting, which causes eye pain for some players and may be harmful to those with photosensitivity.",
                 .defaultValue = false
@@ -756,7 +836,7 @@ void DrawCheatsMenu() {
         UIWidgets::CVarCheckbox("Start with Peppy dead", "gHit64PeppyDead", {
                 .tooltip = "Start the level with with Peppy dead."
             });
-        
+
         UIWidgets::CVarCheckbox("Score Editor", "gScoreEditor", { .tooltip = "Enable the score editor" });
 
         if (CVarGetInteger("gScoreEditor", 0) == 1) {
@@ -782,7 +862,7 @@ static const char* logLevels[] = {
 };
 
 void DrawDebugMenu() {
-    if (UIWidgets::BeginMenu("Developer")) {
+    if (UIWidgets::BeginMenu("Tools")) {
         if (UIWidgets::CVarCombobox("Log Level", "gDeveloperTools.LogLevel", logLevels, {
             .tooltip = "The log level determines which messages are printed to the "
                         "console. This does not affect the log file output",
@@ -865,7 +945,7 @@ void DrawDebugMenu() {
         UIWidgets::CVarCheckbox("Disable Collision", "gDebugNoCollision", {
             .tooltip = "Disable vehicle collision"
         });
-        
+
         UIWidgets::CVarCheckbox("Speed Control", "gDebugSpeedControl", {
             .tooltip = "Arwing speed control. Use D-PAD Left and Right to Increase/Decrease the Arwing Speed, D-PAD Down to stop movement."
         });
@@ -923,20 +1003,24 @@ void GameMenuBar::DrawElement() {
 
         DrawSettingsMenu();
 
+        CoopNetwork::DrawMenu();
+
         ImGui::SetCursorPosY(0.0f);
 
         DrawEnhancementsMenu();
 
         ImGui::SetCursorPosY(0.0f);
 
-        DrawCheatsMenu();
-
-        ImGui::SetCursorPosY(0.0f);
-
-        ImGui::SetCursorPosY(0.0f);
-
-        DrawDebugMenu();
+        if (UIWidgets::BeginMenu("Developer")) {
+            if (CoopProgress::DrawDeveloperAccess()) {
+                ImGui::Separator();
+                DrawCheatsMenu();
+                DrawDebugMenu();
+            }
+            ImGui::EndMenu();
+        }
 
         ImGui::EndMenuBar();
     }
+    DrawSupportCredits();
 }
